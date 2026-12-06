@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EX540 &middot; misura live</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #121824;
+    --line: #1e2635;
+    --text: #e6edf5;
+    --dim: #7c8aa0;
+    --live: #3ddc97;
+    --wait: #f5b942;
+    --error: #ff5c6c;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: radial-gradient(1200px 600px at 50% -10%, #16203a 0%, var(--bg) 60%);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .layout {
+    width: min(1180px, 100%);
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: stretch;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 28px 28px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: .82rem;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 0 0 currentColor;
+  }
+
+  .status[data-state="live"]     { color: var(--live); }
+  .status[data-state="waiting"]  { color: var(--wait); }
+  .status[data-state="searching"],
+  .status[data-state="error"],
+  .status[data-state="offline"]  { color: var(--error); }
+
+  .status[data-state="osc"],
+  .status[data-state="midi"]     { color: var(--live); }
+
+  .status[data-state="live"] .dot { animation: pulse 1.6s ease-out infinite; }
+
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(61, 220, 151, .55); }
+    70%  { box-shadow: 0 0 0 10px rgba(61, 220, 151, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(61, 220, 151, 0); }
+  }
+
+  /* ---------------------------------------------------------- misura live */
+
+  .readout {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding: 18px 0 6px;
+    min-height: 1em;
+  }
+
+  #value {
+    font-family: var(--mono);
+    font-size: clamp(2.6rem, 11vw, 6.5rem);
+    font-weight: 500;
+    line-height: .95;
+    letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums;
+    transition: color .2s ease, opacity .2s ease;
+  }
+
+  #value.stale { opacity: .28; }
+
+  #unit {
+    font-family: var(--mono);
+    font-size: clamp(1rem, 2.8vw, 1.7rem);
+    color: var(--dim);
+    white-space: nowrap;
+  }
+
+  .flags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 24px;
+    margin: 4px 0 18px;
+  }
+
+  .flag {
+    font-size: .66rem;
+    font-weight: 700;
+    letter-spacing: .08em;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid #48391a;
+    color: var(--wait);
+    background: #1d1708;
+  }
+
+  canvas#chart {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 84px;
+    display: block;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    padding: 6px 0;
+  }
+
+  /* -------------------------------------------------------- pannello lancetta */
+
+  .gauge-wrap { margin: 6px 0 0; }
+
+  .gauge-wrap svg { width: 100%; height: auto; display: block; overflow: visible; }
+
+  #gaugeTrack {
+    fill: none;
+    stroke: var(--line);
+    stroke-width: 10;
+    stroke-linecap: round;
+  }
+
+  #gaugeFill {
+    fill: none;
+    stroke: var(--live);
+    stroke-width: 10;
+    stroke-linecap: round;
+    stroke-dasharray: 0 1;
+    opacity: 0;
+    transition: stroke-dasharray .5s cubic-bezier(.4, 0, .2, 1), stroke .3s ease, opacity .3s ease;
+  }
+
+  #needle {
+    transform-box: view-box;
+    transform-origin: 100px 100px;
+    transform: rotate(-90deg);
+    transition: transform .5s cubic-bezier(.4, 0, .2, 1), opacity .3s ease;
+  }
+
+  #needle line {
+    stroke: var(--text);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+  }
+
+  .tick { stroke: #2a3446; stroke-width: 2; }
+  .tick-label {
+    fill: var(--dim);
+    font-family: var(--mono);
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .gauge.out-of-range #needle line { stroke: var(--wait); }
+  .gauge.out-of-range #gaugeFill { stroke: var(--wait); }
+
+  .gauge-readout {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 12px;
+    margin: -6px 0 16px;
+  }
+
+  #normValue {
+    font-family: var(--mono);
+    font-size: clamp(1.9rem, 6vw, 2.6rem);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.02em;
+    line-height: 1;
+  }
+
+  #normValue.idle { color: var(--dim); }
+
+  .gauge-raw {
+    font-family: var(--mono);
+    font-size: .8rem;
+    color: var(--dim);
+  }
+
+  /* ------------------------------------------------------------ campi comuni */
+
+  .limits {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: .68rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .field input,
+  .field select {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: #0d1220;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: .95rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .field input:focus,
+  .field select:focus {
+    outline: none;
+    border-color: #37507a;
+    box-shadow: 0 0 0 3px rgba(55, 80, 122, .25);
+  }
+
+  .field input.invalid { border-color: var(--error); }
+
+  /* -------------------------------------------------------- pannello uscita */
+
+  .output { grid-column: 1 / -1; }
+
+  .out-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
+    gap: 12px;
+    align-items: end;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    margin-top: 6px;
+  }
+
+  .output[data-mode="off"] .osc-only,
+  .output[data-mode="off"] .midi-only { display: none; }
+  .output[data-mode="osc"] .midi-only { display: none; }
+  .output[data-mode="midi"] .osc-only { display: none; }
+
+  .out-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    margin-top: 16px;
+  }
+
+  button {
+    padding: 9px 18px;
+    border-radius: 9px;
+    border: 1px solid #2f4468;
+    background: #16243c;
+    color: var(--text);
+    font-family: inherit;
+    font-size: .78rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease;
+  }
+
+  button:hover { background: #1c2d4a; border-color: #3d5883; }
+  button:active { transform: translateY(1px); }
+
+  .out-status {
+    font-family: var(--mono);
+    font-size: .76rem;
+    color: var(--dim);
+  }
+
+  .out-status.error { color: var(--error); }
+
+  /* ---------------------------------------------------------------- comune */
+
+  .hint {
+    margin: 14px 0 0;
+    font-size: .8rem;
+    line-height: 1.5;
+    color: var(--dim);
+    min-height: 2.4em;
+  }
+
+  .hint strong { color: var(--text); font-weight: 600; }
+  .hint.error { color: var(--error); }
+
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: .72rem;
+    color: var(--dim);
+  }
+
+  footer b { color: #9fb0c7; font-weight: 500; }
+
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <main class="panel">
+    <header>
+      <h1>Extech EX540 / EX542</h1>
+      <span class="status" id="status" data-state="offline">
+        <span class="dot"></span><span id="statusText">connessione…</span>
+      </span>
+    </header>
+
+    <div class="readout">
+      <span id="value">—</span>
+      <span id="unit"></span>
+    </div>
+
+    <div class="flags" id="flags"></div>
+
+    <canvas id="chart" width="640" height="84"></canvas>
+
+    <p class="hint" id="hint">In attesa del server…</p>
+
+    <footer>
+      <span>porta <b id="metaPort">—</b></span>
+      <span>frequenza <b id="metaRate">—</b></span>
+      <span>campioni <b id="metaFrames">0</b></span>
+      <span>aggiornato <b id="metaAge">—</b></span>
+    </footer>
+  </main>
+
+  <section class="panel gauge" id="gauge">
+    <header>
+      <h1>Potenza normalizzata</h1>
+      <span class="status" id="gaugeState" data-state="waiting">
+        <span class="dot"></span><span id="gaugeStateText">0.0 – 1.0</span>
+      </span>
+    </header>
+
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 200 134" role="img" aria-label="Indicatore da minimo a massimo">
+        <path id="gaugeTrack" d="M 20 100 A 80 80 0 0 1 180 100" pathLength="1"/>
+        <path id="gaugeFill" d="M 20 100 A 80 80 0 0 1 180 100" pathLength="1"/>
+        <g id="ticks"></g>
+        <g id="needle"><line x1="100" y1="100" x2="100" y2="30"/></g>
+        <circle cx="100" cy="100" r="5" fill="var(--panel)" stroke="var(--text)" stroke-width="2"/>
+        <text class="tick-label" id="labelMin" x="20" y="126" text-anchor="start">min</text>
+        <text class="tick-label" id="labelMid" x="100" y="126" text-anchor="middle">metà</text>
+        <text class="tick-label" id="labelMax" x="180" y="126" text-anchor="end">max</text>
+      </svg>
+    </div>
+
+    <div class="gauge-readout">
+      <span id="normValue">—</span>
+      <span class="gauge-raw"><b id="rawValue">—</b> <span id="rawUnit"></span></span>
+    </div>
+
+    <div class="limits">
+      <label class="field">minimo
+        <input id="minInput" type="number" step="any" inputmode="decimal" value="0">
+      </label>
+      <label class="field">massimo
+        <input id="maxInput" type="number" step="any" inputmode="decimal" value="20">
+      </label>
+    </div>
+
+    <p class="hint" id="gaugeHint">Imposta minimo e massimo: la lancetta copre quel campo e il
+      valore viene rimappato da 0.0 a 1.0.</p>
+  </section>
+
+  <section class="panel output" id="output" data-mode="off">
+    <header>
+      <h1>Invio valore 0.0 – 1.0</h1>
+      <span class="status" id="outState" data-state="off">
+        <span class="dot"></span><span id="outStateText">spento</span>
+      </span>
+    </header>
+
+    <div class="out-grid">
+      <label class="field">modalità
+        <select id="outMode">
+          <option value="off">spento</option>
+          <option value="osc">OSC (UDP)</option>
+          <option value="midi">MIDI</option>
+        </select>
+      </label>
+
+      <label class="field osc-only">indirizzo / IP
+        <input id="oscHost" type="text" spellcheck="false" autocomplete="off" value="127.0.0.1">
+      </label>
+      <label class="field osc-only">porta UDP
+        <input id="oscPort" type="number" min="1" max="65535" value="9000">
+      </label>
+      <label class="field osc-only">messaggio OSC
+        <input id="oscAddress" type="text" spellcheck="false" autocomplete="off" value="/ex540/level">
+      </label>
+
+      <label class="field midi-only">porta MIDI
+        <select id="midiPort"></select>
+      </label>
+      <label class="field midi-only">canale
+        <input id="midiChannel" type="number" min="1" max="16" value="1">
+      </label>
+      <label class="field midi-only">control change
+        <input id="midiControl" type="number" min="0" max="127" value="1">
+      </label>
+    </div>
+
+    <div class="out-footer">
+      <button type="button" id="outApply">applica</button>
+      <button type="button" id="outRefresh">aggiorna porte MIDI</button>
+      <span class="out-status" id="outStatus">—</span>
+    </div>
+
+    <p class="hint" id="outHint">Scegli la modalità e premi <strong>applica</strong>.
+      L'invio parte a ogni nuovo campione, con il valore normalizzato dagli stessi limiti
+      della lancetta.</p>
+  </section>
+
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const MAX_POINTS = 150;
+  const LIMITS_DEBOUNCE = 500;
+
+  const $ = (id) => document.getElementById(id);
+
+  const ui = {
+    status: $("status"),
+    statusText: $("statusText"),
+    value: $("value"),
+    unit: $("unit"),
+    flags: $("flags"),
+    hint: $("hint"),
+    port: $("metaPort"),
+    rate: $("metaRate"),
+    frames: $("metaFrames"),
+    age: $("metaAge"),
+    chart: $("chart"),
+  };
+
+  const gauge = {
+    root: $("gauge"),
+    fill: $("gaugeFill"),
+    needle: $("needle"),
+    ticks: $("ticks"),
+    labelMin: $("labelMin"),
+    labelMid: $("labelMid"),
+    labelMax: $("labelMax"),
+    normValue: $("normValue"),
+    rawValue: $("rawValue"),
+    rawUnit: $("rawUnit"),
+    hint: $("gaugeHint"),
+    stateText: $("gaugeStateText"),
+    minInput: $("minInput"),
+    maxInput: $("maxInput"),
+    limitMin: 0,
+    limitMax: 20,
+  };
+
+  const out = {
+    root: $("output"),
+    state: $("outState"),
+    stateText: $("outStateText"),
+    mode: $("outMode"),
+    oscHost: $("oscHost"),
+    oscPort: $("oscPort"),
+    oscAddress: $("oscAddress"),
+    midiPort: $("midiPort"),
+    midiChannel: $("midiChannel"),
+    midiControl: $("midiControl"),
+    apply: $("outApply"),
+    refresh: $("outRefresh"),
+    status: $("outStatus"),
+    hint: $("outHint"),
+  };
+
+  let unit = null;        // unita' corrente: se cambia, il grafico riparte
+  let points = [];        // ultimi valori per lo sparkline
+  let frameTimes = [];    // per stimare la frequenza di arrivo
+  let lastReadingAt = 0;  // timestamp locale dell'ultimo campione
+  let lastReading = null; // ultima misura, per ridisegnare al cambio dei limiti
+  let state = "offline";
+  let midiAvailable = null;
+  let limitsTimer = null;
+
+  const LABELS = {
+    live: "live",
+    waiting: "in attesa di segnale",
+    searching: "ricevitore non trovato",
+    error: "errore",
+    offline: "server non raggiungibile",
+  };
+
+  const HINTS = {
+    live: "Lettura in corso, un campione al secondo.",
+    waiting: "Porta seriale aperta ma nessun dato. Tieni premuto <strong>BACKLIGHT</strong> per ~2&nbsp;s sul multimetro: deve comparire l'icona <strong>RF</strong> e lampeggiare il LED sul ricevitore.",
+    searching: "Ricevitore USB non rilevato. Controlla che la chiavetta sia inserita.",
+    error: "Impossibile aprire la porta seriale.",
+    offline: "Connessione al server persa, tento di riconnettermi…",
+  };
+
+  const GAUGE_HINT_DEFAULT =
+    "Imposta minimo e massimo: la lancetta copre quel campo e il valore viene rimappato da 0.0 a 1.0.";
+
+  // ------------------------------------------------------------- pannello live
+
+  function setState(next, detail) {
+    state = next;
+    ui.status.dataset.state = next;
+    ui.statusText.textContent = LABELS[next] || next;
+    ui.hint.innerHTML = detail ? escapeHtml(detail) : (HINTS[next] || "");
+    ui.value.classList.toggle("stale", next !== "live");
+  }
+
+  function renderReading(r) {
+    lastReading = r;
+
+    if (r.unit !== unit) {
+      unit = r.unit;
+      points = [];
+    }
+
+    ui.value.textContent = r.value.toFixed(r.decimals);
+    ui.value.classList.remove("stale");
+    ui.unit.textContent = r.unit;
+
+    ui.flags.replaceChildren();
+    for (const name of r.flags) {
+      const chip = document.createElement("span");
+      chip.className = "flag";
+      chip.textContent = name;
+      ui.flags.append(chip);
+    }
+    if (r.overload) {
+      const chip = document.createElement("span");
+      chip.className = "flag";
+      chip.textContent = "OVERLOAD";
+      ui.flags.append(chip);
+    }
+
+    points.push(r.value);
+    if (points.length > MAX_POINTS) points.shift();
+
+    lastReadingAt = Date.now();
+    frameTimes.push(lastReadingAt);
+    if (frameTimes.length > 12) frameTimes.shift();
+    ui.rate.textContent = estimateRate();
+
+    drawChart();
+    updateGauge();
+  }
+
+  function estimateRate() {
+    if (frameTimes.length < 2) return "—";
+    const span = (frameTimes[frameTimes.length - 1] - frameTimes[0]) / 1000;
+    if (span <= 0) return "—";
+    return `${((frameTimes.length - 1) / span).toFixed(2)} Hz`;
+  }
+
+  function drawChart() {
+    const canvas = ui.chart;
+    const dpr = window.devicePixelRatio || 1;
+    const cssWidth = canvas.clientWidth || 640;
+    const cssHeight = canvas.clientHeight || 84;
+
+    if (canvas.width !== Math.round(cssWidth * dpr)) {
+      canvas.width = Math.round(cssWidth * dpr);
+      canvas.height = Math.round(cssHeight * dpr);
+    }
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssWidth, cssHeight);
+
+    if (points.length < 2) return;
+
+    let min = Math.min(...points);
+    let max = Math.max(...points);
+    if (max - min < 1e-9) { max += 0.5; min -= 0.5; }
+    const pad = (max - min) * 0.15;
+    min -= pad; max += pad;
+
+    // Con pochi punti la curva riempie comunque la larghezza: si scala sul
+    // numero di punti presenti, non sulla capacita' massima del buffer.
+    const span = Math.max(points.length - 1, 1);
+    const x = (i) => (i / span) * cssWidth;
+    const y = (v) => cssHeight - ((v - min) / (max - min)) * cssHeight;
+
+    ctx.beginPath();
+    points.forEach((v, i) => {
+      const px = x(i), py = y(v);
+      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    });
+    ctx.strokeStyle = state === "live" ? "#3ddc97" : "#7c8aa0";
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    ctx.lineTo(x(points.length - 1), cssHeight);
+    ctx.lineTo(x(0), cssHeight);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(61, 220, 151, .10)";
+    ctx.fill();
+  }
+
+  // -------------------------------------------------------------- pannello gauge
+
+  function isValidSpan() {
+    const span = gauge.limitMax - gauge.limitMin;
+    return Number.isFinite(span) && span > 0;
+  }
+
+  /** Rimappa il valore da [min, max] a [0.0, 1.0], con saturazione ai bordi. */
+  function normalize(value) {
+    if (!isValidSpan()) return null;
+    const ratio = (value - gauge.limitMin) / (gauge.limitMax - gauge.limitMin);
+    return Math.min(1, Math.max(0, ratio));
+  }
+
+  function formatLimit(value) {
+    if (!Number.isFinite(value)) return "—";
+    const magnitude = Math.abs(value);
+    const decimals = magnitude >= 100 ? 0 : magnitude >= 10 ? 1 : 2;
+    return value.toFixed(decimals).replace(/\.0+$|(\.\d*?)0+$/, "$1");
+  }
+
+  function buildTicks() {
+    const group = gauge.ticks;
+    group.replaceChildren();
+    const STEPS = 5;
+    for (let i = 0; i < STEPS; i++) {
+      const angle = Math.PI * (1 - i / (STEPS - 1));
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("class", "tick");
+      line.setAttribute("x1", (100 + 80 * cos).toFixed(2));
+      line.setAttribute("y1", (100 - 80 * sin).toFixed(2));
+      line.setAttribute("x2", (100 + 68 * cos).toFixed(2));
+      line.setAttribute("y2", (100 - 68 * sin).toFixed(2));
+      group.append(line);
+    }
+  }
+
+  function updateGauge() {
+    const spanOk = isValidSpan();
+
+    gauge.minInput.classList.toggle("invalid", !spanOk);
+    gauge.maxInput.classList.toggle("invalid", !spanOk);
+
+    gauge.labelMin.textContent = formatLimit(gauge.limitMin);
+    gauge.labelMid.textContent = spanOk
+      ? formatLimit((gauge.limitMin + gauge.limitMax) / 2)
+      : "—";
+    gauge.labelMax.textContent = formatLimit(gauge.limitMax);
+
+    const raw = lastReading ? lastReading.value : null;
+    gauge.rawValue.textContent = lastReading ? raw.toFixed(lastReading.decimals) : "—";
+    gauge.rawUnit.textContent = lastReading ? lastReading.unit : "";
+
+    if (!spanOk) {
+      gauge.root.classList.remove("out-of-range");
+      gauge.normValue.textContent = "--";
+      gauge.normValue.classList.add("idle");
+      gauge.stateText.textContent = "limiti non validi";
+      gauge.hint.classList.add("error");
+      gauge.hint.textContent = "Il massimo deve essere maggiore del minimo.";
+      gauge.fill.style.opacity = "0";
+      gauge.needle.style.opacity = "0";
+      gauge.needle.style.transform = "rotate(-90deg)";
+      return;
+    }
+
+    gauge.hint.classList.remove("error");
+    gauge.stateText.textContent = "0.0 – 1.0";
+
+    if (raw === null) {
+      gauge.normValue.textContent = "--";
+      gauge.normValue.classList.add("idle");
+      gauge.fill.style.opacity = "0";
+      gauge.needle.style.opacity = "0";
+      gauge.needle.style.transform = "rotate(-90deg)";
+      gauge.hint.textContent = GAUGE_HINT_DEFAULT;
+      gauge.root.classList.remove("out-of-range");
+      return;
+    }
+
+    const t = normalize(raw);
+    const below = raw < gauge.limitMin;
+    const above = raw > gauge.limitMax;
+
+    // t = 0 -> lancetta a sinistra (-90deg), t = 1 -> a destra (+90deg)
+    gauge.needle.style.transform = `rotate(${(-90 + 180 * t).toFixed(2)}deg)`;
+    gauge.fill.style.strokeDasharray = `${t.toFixed(4)} 1`;
+    gauge.fill.style.opacity = t <= 0.002 ? "0" : "1";
+
+    gauge.normValue.textContent = t.toFixed(2);
+    gauge.normValue.classList.remove("idle");
+    gauge.needle.style.opacity = "1";
+    gauge.root.classList.toggle("out-of-range", below || above);
+
+    if (below) gauge.hint.textContent = "Valore sotto il minimo: lancetta a 0.00.";
+    else if (above) gauge.hint.textContent = "Valore sopra il massimo: lancetta a 1.00.";
+    else gauge.hint.textContent = GAUGE_HINT_DEFAULT;
+  }
+
+  // ------------------------------------------------------------ configurazione
+
+  const configFields = () => [
+    gauge.minInput, gauge.maxInput, out.mode,
+    out.oscHost, out.oscPort, out.oscAddress,
+    out.midiPort, out.midiChannel, out.midiControl,
+  ];
+
+  const isEditing = () => configFields().includes(document.activeElement);
+
+  function applyConfig(cfg, force = false) {
+    if (!cfg) return;
+    if (force || !isEditing()) {
+      gauge.minInput.value = String(cfg.limits.min);
+      gauge.maxInput.value = String(cfg.limits.max);
+      out.mode.value = cfg.output.mode;
+      out.oscHost.value = cfg.output.osc.host;
+      out.oscPort.value = String(cfg.output.osc.port);
+      out.oscAddress.value = cfg.output.osc.address;
+      out.midiChannel.value = String(cfg.output.midi.channel);
+      out.midiControl.value = String(cfg.output.midi.control);
+      setMidiSelection(cfg.output.midi.port);
+    }
+    gauge.limitMin = cfg.limits.min;
+    gauge.limitMax = cfg.limits.max;
+    out.root.dataset.mode = cfg.output.mode;
+    setOutState(cfg.output.mode);
+    updateGauge();
+  }
+
+  function currentConfig() {
+    return {
+      limits: {
+        min: Number.parseFloat(gauge.minInput.value),
+        max: Number.parseFloat(gauge.maxInput.value),
+      },
+      output: {
+        mode: out.mode.value,
+        osc: {
+          host: out.oscHost.value.trim(),
+          port: Number.parseInt(out.oscPort.value, 10),
+          address: out.oscAddress.value.trim(),
+        },
+        midi: {
+          port: out.midiPort.value,
+          channel: Number.parseInt(out.midiChannel.value, 10),
+          control: Number.parseInt(out.midiControl.value, 10),
+        },
+      },
+    };
+  }
+
+  async function postConfig(force) {
+    try {
+      const response = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(currentConfig()),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setOutStatus(data.error || "configurazione rifiutata", true);
+        return false;
+      }
+      applyConfig(data.config, force);
+      if (data.warning) setOutStatus(data.warning, true);
+      else setOutStatus("applicato");
+      return true;
+    } catch {
+      setOutStatus("server non raggiungibile", true);
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------------- uscita
+
+  function setOutStatus(text, isError = false) {
+    out.status.textContent = text;
+    out.status.classList.toggle("error", isError);
+  }
+
+  function setOutState(mode) {
+    const ACTIVE = { osc: "osc", midi: "midi", off: "off" };
+    const TEXT = { osc: "OSC attivo", midi: "MIDI attivo", off: "spento" };
+    out.state.dataset.state = ACTIVE[mode] || "off";
+    out.stateText.textContent = TEXT[mode] || mode;
+  }
+
+  function renderOutputStatus(data) {
+    if (!data || data.mode === "off") {
+      setOutState("off");
+      setOutStatus("—");
+      return;
+    }
+    setOutState(data.mode);
+    if (data.last_error) {
+      setOutStatus(`errore: ${data.last_error}`, true);
+      return;
+    }
+    if (data.last_at) {
+      const time = new Date(data.last_at * 1000).toLocaleTimeString("it-IT");
+      const value = data.last_value === null ? "—" : data.last_value.toFixed(2);
+      setOutStatus(`inviati ${data.sent} · ultimo ${value} alle ${time}`);
+    } else {
+      setOutStatus("nessun invio ancora");
+    }
+  }
+
+  function setMidiSelection(name) {
+    const options = [...out.midiPort.options];
+    if (name && !options.some((option) => option.value === name)) {
+      const extra = document.createElement("option");
+      extra.value = name;
+      extra.textContent = `${name} (non disponibile)`;
+      out.midiPort.append(extra);
+    }
+    out.midiPort.value = name || "";
+  }
+
+  async function loadMidiPorts() {
+    try {
+      const response = await fetch("/api/midi/ports");
+      const data = await response.json();
+      midiAvailable = data.available;
+
+      const current = out.midiPort.value;
+      out.midiPort.replaceChildren();
+      const none = document.createElement("option");
+      none.value = "";
+      none.textContent = data.available ? "— scegli —" : "MIDI non disponibile";
+      out.midiPort.append(none);
+
+      for (const name of data.ports) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        out.midiPort.append(option);
+      }
+      setMidiSelection(current);
+
+      if (!data.available) {
+        out.hint.innerHTML =
+          "Modulo MIDI assente su questo sistema: installa <strong>python-rtmidi</strong> " +
+          "per abilitarlo. La modalità OSC non ne ha bisogno.";
+      }
+    } catch {
+      /* il pannello resta con i valori correnti */
+    }
+  }
+
+  // ------------------------------------------------------------------- eventi
+
+  // Eta' del dato: aggiornata una volta al secondo, senza aspettare eventi.
+  setInterval(() => {
+    if (!lastReadingAt) return;
+    const seconds = (Date.now() - lastReadingAt) / 1000;
+    ui.age.textContent = seconds < 1.5 ? "ora" : `${seconds.toFixed(0)} s fa`;
+    if (seconds > 4 && state === "live") setState("waiting");
+  }, 1000);
+
+  const source = new EventSource("/events");
+
+  source.addEventListener("status", (event) => {
+    const data = JSON.parse(event.data);
+    ui.port.textContent = data.port || "—";
+    ui.frames.textContent = data.frames ?? 0;
+
+    setState(data.state === "live" ? "live" : data.state,
+             data.error ? escapeHtml(data.error) : undefined);
+
+    if (data.config) applyConfig(data.config);
+    if (data.output) renderOutputStatus(data.output);
+    if (data.reading) renderReading(data.reading);
+  });
+
+  source.addEventListener("reading", (event) => {
+    if (state !== "live") setState("live");
+    renderReading(JSON.parse(event.data));
+  });
+
+  source.addEventListener("config", (event) => {
+    applyConfig(JSON.parse(event.data).config);
+  });
+
+  source.addEventListener("output", (event) => {
+    renderOutputStatus(JSON.parse(event.data));
+  });
+
+  source.addEventListener("open", () => {
+    if (state === "offline") setState("waiting");
+  });
+
+  source.addEventListener("error", () => {
+    setState("offline");
+  });
+
+  gauge.minInput.addEventListener("input", () => {
+    gauge.limitMin = Number.parseFloat(gauge.minInput.value);
+    gauge.limitMax = Number.parseFloat(gauge.maxInput.value);
+    updateGauge();
+    clearTimeout(limitsTimer);
+    limitsTimer = setTimeout(() => postConfig(false), LIMITS_DEBOUNCE);
+  });
+
+  gauge.maxInput.addEventListener("input", () => {
+    gauge.limitMin = Number.parseFloat(gauge.minInput.value);
+    gauge.limitMax = Number.parseFloat(gauge.maxInput.value);
+    updateGauge();
+    clearTimeout(limitsTimer);
+    limitsTimer = setTimeout(() => postConfig(false), LIMITS_DEBOUNCE);
+  });
+
+  out.mode.addEventListener("change", () => {
+    out.root.dataset.mode = out.mode.value;
+    setOutState(out.mode.value);
+  });
+
+  out.apply.addEventListener("click", () => postConfig(true));
+  out.refresh.addEventListener("click", loadMidiPorts);
+
+  for (const field of configFields()) {
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") postConfig(true);
+    });
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
+  }
+
+  window.addEventListener("resize", drawChart);
+
+  buildTicks();
+  updateGauge();
+  loadMidiPorts();
+  fetch("/api/config")
+    .then((response) => response.json())
+    .then((cfg) => applyConfig(cfg))
+    .catch(() => {});
+})();
+</script>
+</body>
+</html>
