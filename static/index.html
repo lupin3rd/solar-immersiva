@@ -579,6 +579,99 @@
   @media (max-width: 900px) {
     .layout { grid-template-columns: 1fr; }
   }
+
+  /* ------------------------------------------ proiezione / adatta allo schermo
+     In orizzontale il palco ha una misura di progetto fissa (1880x1040): tutti
+     e quattro i pannelli stanno in una sola schermata e il blocco viene scalato
+     per riempire il proiettore, come una slide. */
+
+  body.fit {
+    height: 100dvh;
+    min-height: 0;
+    padding: 0;
+    display: block;
+    overflow: hidden;
+  }
+
+  body.fit .layout {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    margin: -520px 0 0 -940px;
+    width: 1880px;
+    height: 1040px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, .95fr) minmax(0, 1.55fr);
+    grid-template-rows: minmax(0, .95fr) minmax(0, 1.05fr);
+    grid-template-areas:
+      "main   main    sources"
+      "gauge  output  sources";
+    gap: 18px;
+    align-items: stretch;
+    transform-origin: center center;
+    will-change: transform;
+  }
+
+  body.fit .layout > main.panel { grid-area: main; }
+  body.fit .layout > #gauge    { grid-area: gauge; }
+  body.fit .layout > #output   { grid-area: output; }
+  body.fit .layout > #sources  { grid-area: sources; }
+  body.fit .layout > .panel { min-height: 0; }
+
+  body.fit .panel {
+    padding: 18px 22px 14px;
+    border-radius: 14px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, .42);
+  }
+
+  body.fit .readout { padding: 4px 0 8px; }
+  body.fit #value { font-size: 6.4rem; }
+  body.fit #unit { font-size: 1.6rem; }
+  body.fit .reference { margin-bottom: 2px; padding-bottom: 6px; }
+  body.fit .flags { margin: 2px 0 10px; }
+  body.fit canvas#chart { min-height: 60px; padding: 4px 0; }
+  body.fit .hint { margin-top: 8px; font-size: .8rem; line-height: 1.4; min-height: 0; }
+  body.fit footer { padding-top: 8px; font-size: .76rem; }
+  body.fit h1 { font-size: .86rem; }
+  body.fit .field { font-size: .72rem; }
+  body.fit .src-meta { font-size: .76rem; }
+
+  body.fit .gauge-wrap {
+    flex: 1 1 auto;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    min-height: 0;
+  }
+  body.fit .gauge-wrap svg { width: 100%; max-width: 430px; }
+  body.fit .gauge-readout { margin: 0 0 8px; }
+  body.fit #normValue { font-size: 2.2rem; }
+  body.fit .limits { padding-top: 10px; gap: 10px; }
+  body.fit .field input,
+  body.fit .field select { padding: 6px 9px; font-size: .9rem; }
+
+  body.fit .src-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    align-content: start;
+    padding-top: 10px;
+    margin-top: 2px;
+  }
+  body.fit .src { padding: 12px; gap: 8px; }
+  body.fit .src-meta { min-height: 0; }
+  body.fit .preview { display: block; }
+  body.fit .preview canvas {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 400px;
+    margin: 0 auto;
+  }
+  body.fit .src-fallback { margin-top: 10px; gap: 8px 18px; }
+  body.fit .sources .hint { font-size: .78rem; }
+  body.fit #sources { overflow-y: auto; scrollbar-width: thin; }
+  body.fit .out-grid { padding-top: 10px; margin-top: 2px; gap: 10px; }
+  body.fit .out-footer { margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -1078,7 +1171,7 @@
 
   function drawChart() {
     const canvas = ui.chart;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = (window.devicePixelRatio || 1) * stageScale;
     const cssWidth = canvas.clientWidth || 640;
     const cssHeight = canvas.clientHeight || 84;
 
@@ -2055,7 +2148,43 @@
     }[c]));
   }
 
-  window.addEventListener("resize", drawChart);
+  // ------------------------------------------------ adatta alla proiezione
+  // In orizzontale il palco e' una slide di 1880x1040 CSS px: viene scalato
+  // per entrare tutto nello schermo del proiettore, senza scorrimento.
+  const stage = document.querySelector(".layout");
+  const STAGE_W = 1880;
+  const STAGE_H = 1040;
+  let stageScale = 1;
+
+  function applyFit() {
+    const landscape =
+      window.innerWidth >= 960 &&
+      window.innerWidth / window.innerHeight >= 1.3;
+    document.body.classList.toggle("fit", landscape);
+    if (!landscape) {
+      stageScale = 1;
+      stage.style.transform = "";
+      return;
+    }
+    stageScale = Math.min(
+      (window.innerWidth - 20) / STAGE_W,
+      (window.innerHeight - 20) / STAGE_H
+    );
+    stage.style.transform = `scale(${stageScale.toFixed(4)})`;
+  }
+
+  let fitFrame = 0;
+  function onViewportChange() {
+    if (fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      applyFit();
+      drawChart();
+    });
+  }
+
+  window.addEventListener("resize", onViewportChange);
+  applyFit();
 
   buildTicks();
   updateGauge();

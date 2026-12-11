@@ -22,6 +22,17 @@ riferimento: la misura non si interrompe.
 
 Sola lettura sul multimetro: nessun log, nessun comando verso lo strumento.
 
+## Proiezione
+
+In orizzontale la dashboard si impagina come una slide: i quattro pannelli
+(misura con grafico, lancetta, sorgenti, uscita) stanno in **una sola
+schermata** e il blocco viene scalato per riempire la finestra o il proiettore,
+senza scorrimento. La misura di progetto è 1880×1040 px (16:9): su un Full HD
+si vede in scala ~1, su un 1280×720 in scala ~0,65, su un 4K in scala ~2, sempre
+con le stesse proporzioni. Con lo schermo intero del browser (F11) il
+riempimento è esatto. In verticale, o sotto i 960 px di larghezza, la pagina
+torna all'impaginazione normale con scorrimento.
+
 ## Requisiti
 
 - Linux con il driver `cp210x` (incluso nel kernel: non serve installare nulla)
