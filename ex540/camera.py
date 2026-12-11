@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import CameraSource, ConfigStore
-from .vision import Frame, Recognition, recognize
+from .vision import Frame, Recognition, adjust_frame, adjustment_lut, recognize
 
 log = logging.getLogger(__name__)
 
@@ -36,12 +36,16 @@ log = logging.getLogger(__name__)
 STATE_OFF = "off"
 STATE_WAITING = "waiting"
 STATE_LIVE = "live"
+#: La telecamera produce fotogrammi ma nessuna lettura viene accettata: il
+#: display si vede ma il riconoscimento scarta tutto (per esempio manca il
+#: punto decimale o l'affidabilita' e' bassa).
+STATE_REJECTING = "rejecting"
 STATE_ERROR = "error"
 
 #: Attese dopo un errore di apertura o un flusso interrotto.
 RETRY_DELAY = 3.0
 
-#: Dopo quanti secondi senza letture valide lo stato torna "waiting".
+#: Dopo quanti secondi senza letture valide lo stato diventa "rejecting".
 STALE_AFTER = 2.0
 
 #: Quante letture consecutive identiche servono prima di pubblicare il valore
@@ -196,6 +200,8 @@ class OpenCvSession:
         self._source = source
         self._cv2 = None
         self._capture = None
+        #: Esito dei controlli hardware: nome -> True se il driver l'ha preso.
+        self.hardware: dict[str, bool] = {}
 
     def open(self) -> "OpenCvSession":
         import cv2
@@ -219,7 +225,58 @@ class OpenCvSession:
 
         self._cv2 = cv2
         self._capture = capture
+        self._apply_hardware()
         return self
+
+    @staticmethod
+    def _auto_exposure_value(enabled: bool) -> float:
+        """Valore di CAP_PROP_AUTO_EXPOSURE per il backend in uso.
+
+        Non e' lo stesso ovunque: V4L2 usa un menu (1 = manuale, 3 = automatico),
+        DirectShow usa 0.25 / 0.75.
+        """
+        if sys.platform == "win32":
+            return 0.75 if enabled else 0.25
+        return 3.0 if enabled else 1.0
+
+    def _apply_hardware(self) -> None:
+        """Imposta i controlli hardware richiesti; il driver puo' rifiutarli.
+
+        L'esito finisce in :attr:`hardware`, cosi' la GUI puo' dire quali
+        valori la webcam ha accettato davvero.
+        """
+        cv2 = self._cv2
+        capture = self._capture
+        wanted = self._source.hardware
+        if cv2 is None or capture is None or wanted is None:
+            return
+
+        if wanted.auto_exposure is not None:
+            self.hardware["auto_exposure"] = bool(
+                capture.set(
+                    cv2.CAP_PROP_AUTO_EXPOSURE,
+                    self._auto_exposure_value(wanted.auto_exposure),
+                )
+            )
+        elif wanted.exposure is not None:
+            # Con l'esposizione automatica attiva il valore verrebbe ignorato:
+            # si passa in manuale, a meno che l'utente non abbia scelto altro.
+            self.hardware["auto_exposure"] = bool(
+                capture.set(
+                    cv2.CAP_PROP_AUTO_EXPOSURE, self._auto_exposure_value(False)
+                )
+            )
+
+        controls = (
+            ("brightness", cv2.CAP_PROP_BRIGHTNESS, wanted.brightness),
+            ("contrast", cv2.CAP_PROP_CONTRAST, wanted.contrast),
+            ("gain", cv2.CAP_PROP_GAIN, wanted.gain),
+            ("exposure", cv2.CAP_PROP_EXPOSURE, wanted.exposure),
+        )
+        for name, prop, value in controls:
+            if value is None:
+                continue
+            self.hardware[name] = bool(capture.set(prop, float(value)))
 
     def read(self) -> Frame | None:
         if self._capture is None or self._cv2 is None:
@@ -296,6 +353,7 @@ class CameraCapture:
 
         self._backend: str | None = None
         self._device: str | None = None
+        self._hardware: dict[str, bool] = {}
         self._candidate: str | None = None
         self._candidate_count = 0
         self._published: dict | None = None
@@ -353,6 +411,11 @@ class CameraCapture:
             source.width,
             source.height,
             source.fps,
+            source.hardware.brightness,
+            source.hardware.contrast,
+            source.hardware.gain,
+            source.hardware.exposure,
+            source.hardware.auto_exposure,
         )
 
     def apply_config(self) -> None:
@@ -388,6 +451,7 @@ class CameraCapture:
                 with self._lock:
                     self._backend = session.name
                     self._device = source.device or default_device()
+                    self._hardware = dict(getattr(session, "hardware", {}))
                 self._set_state(STATE_WAITING)
                 self._capture(session, generation)
             except VideoError as exc:
@@ -405,7 +469,7 @@ class CameraCapture:
 
     def _capture(self, session, generation: int) -> None:
         arrivals: deque[float] = deque(maxlen=16)
-        last_accepted = 0.0
+        last_accepted = time.time()
 
         while not self._stop.is_set():
             source = self._store.get().sources.camera
@@ -415,6 +479,20 @@ class CameraCapture:
             frame = session.read()
             if frame is None:
                 raise VideoError(session.error() or "flusso video interrotto")
+
+            # Correzioni immagine (luminosita', contrasto, gamma, auto-livelli):
+            # valgono per il riconoscimento e per l'anteprima, cosi' nella GUI
+            # si vede esattamente quello che vede il riconoscitore.
+            lut = adjustment_lut(
+                frame,
+                source.roi.as_tuple(),
+                brightness=source.brightness,
+                contrast=source.contrast,
+                gamma=source.gamma,
+                auto_levels=source.auto_levels,
+            )
+            if lut is not None:
+                frame = adjust_frame(frame, lut)
 
             now = time.time()
             with self._lock:
@@ -433,6 +511,7 @@ class CameraCapture:
                 threshold=source.threshold,
                 invert=source.invert,
                 min_confidence=source.min_confidence,
+                require_dot=source.require_dot,
             )
             with self._lock:
                 self._last = result
@@ -443,8 +522,13 @@ class CameraCapture:
                 self._publish_reading(result, source, now)
                 if self.state != STATE_LIVE:
                     self._set_state(STATE_LIVE)
-            elif now - last_accepted > STALE_AFTER and self.state == STATE_LIVE:
-                self._set_state(STATE_WAITING)
+            elif now - last_accepted > STALE_AFTER and self.state != STATE_REJECTING:
+                log.info(
+                    "telecamera: letture scartate (%s), letto %r",
+                    result.reason or "motivo non indicato",
+                    result.text,
+                )
+                self._set_state(STATE_REJECTING)
 
             # Una webcam che smette di produrre fotogrammi non deve bloccare
             # il thread per sempre: read() ha un timeout lato dispositivo.
@@ -505,6 +589,7 @@ class CameraCapture:
             published = self._published
             backend = self._backend
             device = self._device
+            hardware = dict(self._hardware)
 
         age = None
         if frame_at is not None:
@@ -516,6 +601,7 @@ class CameraCapture:
             "backend": backend,
             "device": device,
             "error": self.error,
+            "hardware": hardware,
             "frames": self.frames,
             "fps": round(self.fps, 2),
             "frame_age": age,

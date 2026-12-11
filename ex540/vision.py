@@ -8,15 +8,17 @@ con qualunque sorgente video.
 Pipeline, tutta in Python puro:
 
 1. ritaglio della regione di interesse (ROI) scelta dall'utente nella GUI;
-2. binarizzazione con soglia di Otsu, con polarita' automatica (display
+2. correzioni immagine opzionali (luminosita', contrasto, gamma, auto-livelli),
+   costruite con :func:`adjustment_lut` e applicate al frame prima di leggerlo;
+3. binarizzazione con soglia di Otsu, con polarita' automatica (display
    positivo: segmenti scuri; display negativo/retroilluminato: segmenti chiari);
-3. proiezione verticale delle colonne -> separazione dei glifi;
-4. il punto decimale, che spesso tocca la cifra, viene riconosciuto come
+4. proiezione verticale delle colonne -> separazione dei glifi;
+5. il punto decimale, che spesso tocca la cifra, viene riconosciuto come
    "coda" in basso a destra del glifo e staccato;
-5. ogni glifo e' classificato leggendo i sette segmenti A..G, campionando
+6. ogni glifo e' classificato leggendo i sette segmenti A..G, campionando
    una sotto-regione per segmento e usando un segmento come "acceso" se la
    sua densita' di inchiostro e' alta rispetto agli altri segmenti del glifo;
-6. le cifre ricomposte formano il testo (``13.879``) e quindi il numero.
+7. le cifre ricomposte formano il testo (``13.879``) e quindi il numero.
 
 Il display e' a 40.000 conteggi, quindi la cifra piu' significativa puo'
 restare spenta: i glifi assenti non producono caratteri, non zeri.
@@ -79,6 +81,15 @@ INVERT_AUTO = "auto"
 INVERT_DARK = "dark"
 INVERT_LIGHT = "light"
 INVERT_MODES = (INVERT_AUTO, INVERT_DARK, INVERT_LIGHT)
+
+#: Intervalli accettati per le correzioni immagine della telecamera.
+BRIGHTNESS_RANGE = (-100, 100)
+CONTRAST_RANGE = (0.5, 2.5)
+GAMMA_RANGE = (0.3, 3.0)
+
+#: Sotto questo intervallo dinamico la regione e' piatta: l'auto-livelli non
+#: ha niente da allargare e allargherebbe solo il rumore.
+AUTO_LEVELS_MIN_SPAN = 24
 
 
 # ---------------------------------------------------------------------- dati
@@ -230,6 +241,108 @@ def _binarize(
     return mask, threshold, inverted, width, height
 
 
+def _roi_bounds(
+    frame: Frame, roi: tuple[float, float, float, float]
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Rettangolo in pixel della regione di interesse, o il motivo del rifiuto."""
+    x, y, w, h = (max(0.0, min(1.0, float(part))) for part in roi)
+    if w <= 0.0 or h <= 0.0:
+        return None, "regione di interesse vuota"
+
+    x0 = min(frame.width - 1, int(round(x * frame.width)))
+    y0 = min(frame.height - 1, int(round(y * frame.height)))
+    x1 = min(frame.width, max(x0 + 2, x0 + int(round(w * frame.width))))
+    y1 = min(frame.height, max(y0 + 2, y0 + int(round(h * frame.height))))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None, "regione di interesse troppo piccola"
+    return (x0, y0, x1, y1), None
+
+
+def _roi_histogram(
+    frame: Frame, roi: tuple[float, float, float, float]
+) -> list[int] | None:
+    """Istogramma dei livelli dentro la regione di interesse."""
+    box, _ = _roi_bounds(frame, roi)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    histogram = [0] * 256
+    for y in range(y0, y1):
+        base = y * frame.width
+        for x in range(x0, x1):
+            histogram[frame.gray[base + x]] += 1
+    return histogram
+
+
+def _percentile(histogram: Sequence[int], fraction: float) -> int:
+    """Livello sotto il quale sta la quota ``fraction`` dei pixel."""
+    total = sum(histogram)
+    if total <= 0:
+        return 0
+    target = total * fraction
+    running = 0
+    for value, count in enumerate(histogram):
+        running += count
+        if running >= target:
+            return value
+    return 255
+
+
+def adjustment_lut(
+    frame: Frame,
+    roi: tuple[float, float, float, float],
+    *,
+    brightness: float = 0.0,
+    contrast: float = 1.0,
+    gamma: float = 1.0,
+    auto_levels: bool = False,
+) -> bytes | None:
+    """Tabella di traslazione (256 byte) per le correzioni immagine.
+
+    Luminosita' sposta i livelli, contrasto li allarga attorno al grigio medio,
+    gamma schiarisce o scurisce i mezzitoni. Con ``auto_levels`` i livelli della
+    regione di interesse vengono riportati fra il loro 1% e 99%: e' quello che
+    serve quando la luce ambientale cambia e il display diventa slavato o
+    scuro, senza dover ritoccare i cursori a mano.
+
+    Ritorna ``None`` quando non c'e' niente da correggere: il fotogramma puo'
+    restare com'e'.
+    """
+    low, high = 0, 255
+    if auto_levels:
+        histogram = _roi_histogram(frame, roi)
+        if histogram is not None:
+            low = _percentile(histogram, 0.01)
+            high = _percentile(histogram, 0.99)
+            if high - low < AUTO_LEVELS_MIN_SPAN:
+                # Regione piatta (display spento, buio): niente da allargare.
+                low, high = 0, 255
+
+    if brightness == 0 and contrast == 1.0 and gamma == 1.0 and (low, high) == (0, 255):
+        return None
+
+    span = max(1, high - low)
+    exponent = 1.0 / gamma if gamma > 0 else 1.0
+    table = bytearray(256)
+    for value in range(256):
+        x = (value - low) * 255.0 / span
+        x = (x - 128.0) * contrast + 128.0 + brightness
+        x = min(255.0, max(0.0, x))
+        if exponent != 1.0:
+            x = 255.0 * (x / 255.0) ** exponent
+        table[value] = int(round(min(255.0, max(0.0, x))))
+    return bytes(table)
+
+
+def adjust_frame(frame: Frame, lut: bytes) -> Frame:
+    """Applica una tabella di traslazione a tutto il fotogramma.
+
+    Si corregge anche l'anteprima, non solo la regione letta: cosi' nella GUI
+    si vede esattamente quello che vede il riconoscitore.
+    """
+    return Frame(frame.width, frame.height, frame.gray.translate(lut))
+
+
 # ------------------------------------------------------------------ geometria
 
 
@@ -237,7 +350,10 @@ def _column_runs(
     mask: Sequence[int], width: int, height: int
 ) -> list[tuple[int, int]]:
     """Raggruppa le colonne che contengono inchiostro in run contigue."""
-    min_ink = max(2, int(round(0.03 * height)))
+    # La soglia serve a scartare il rumore, ma non deve crescere con l'altezza
+    # della regione: se il riquadro e' molto piu' alto del display, il punto
+    # decimale (pochi pixel) sparirebbe. Si tiene un tetto basso.
+    min_ink = max(2, min(int(round(0.03 * height)), 5))
     ink_columns = [False] * width
     for x in range(width):
         count = 0
@@ -316,38 +432,80 @@ def _column_span(
     return first, last
 
 
+def _looks_like_dot(
+    dot: tuple[int, int, int, int] | None,
+    main: tuple[int, int, int, int] | None,
+) -> bool:
+    """Il ritaglio e' un punto decimale e non un pezzo di cifra?"""
+    if dot is None or main is None:
+        return False
+    dot_width = dot[2] - dot[0] + 1
+    dot_height = dot[3] - dot[1] + 1
+    main_height = main[3] - main[1] + 1
+    if dot_width < 1:
+        return False
+    # Il punto e' basso rispetto alla cifra e compatto; un segmento di cifra
+    # (per esempio il "C" di un 5) e' molto piu' alto che largo. Il confronto
+    # sull'altezza va fatto con la cifra: una "1" e' stretta, e il punto
+    # sembrerebbe largo se lo si misurasse sul riquadro combinato.
+    if dot_height > 0.35 * main_height:
+        return False
+    if dot_height > 2.2 * dot_width:
+        return False
+    return True
+
+
 def _split_decimal_point(
     mask: Sequence[int], width: int, box: tuple[int, int, int, int]
-) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None]:
-    """Stacca il punto decimale, se e' attaccato al lato destro del glifo.
+) -> tuple[
+    tuple[int, int, int, int],
+    tuple[int, int, int, int] | None,
+    tuple[int, int, int, int] | None,
+]:
+    """Stacca il punto decimale attaccato a un lato del glifo.
 
-    Il punto e' una macchia bassa: le colonne che lo contengono hanno
-    inchiostro solo nella parte bassa del rettangolo. Si tolgono dal bordo
-    destro finche' la condizione vale.
+    Il punto e' una macchia bassa e compatta: le colonne che lo contengono
+    hanno inchiostro solo nella parte bassa del rettangolo, per un'altezza
+    piccola (un segmento di cifra e' molto piu' alto). Su alcuni display il
+    punto e' a ridosso della cifra, al punto da fondersi con il segmento:
+    per questo si prova a staccarlo sia dal bordo destro sia dal sinistro
+    (ci sono display che lo mettono prima della cifra successiva).
+
+    Ritorna ``(glifo, punto_a_sinistra, punto_a_destra)``.
     """
     x0, y0, x1, y1 = box
-    bounding_height = y1 - y0 + 1
+    height = y1 - y0 + 1
+    limit = y0 + int(round(0.55 * height))
+    max_dot_column = 0.25 * height
+
+    def bottom_only(column: int) -> bool:
+        span = _column_span(mask, width, column, y0, y1)
+        if span is None:
+            return False
+        span_height = span[1] - span[0] + 1
+        return span[0] >= limit and span_height <= max_dot_column
+
+    # Punto attaccato a destra: si tolgono le colonne basse dal bordo.
     cut = x1
-    limit = y0 + int(round(0.55 * bounding_height))
-    while cut > x0:
-        span = _column_span(mask, width, cut, y0, y1)
-        if span is None or span[0] < limit:
-            break
+    while cut > x0 and bottom_only(cut):
         cut -= 1
+    if cut < x1:
+        main = _ink_box(mask, width, x0, cut)
+        dot = _ink_box(mask, width, cut + 1, x1)
+        if _looks_like_dot(dot, main):
+            return main, None, dot
 
-    dot_width = x1 - cut
-    if dot_width < 1 or dot_width > 0.45 * (x1 - x0 + 1):
-        return box, None
+    # Punto attaccato a sinistra (prima della cifra successiva).
+    cut = x0
+    while cut < x1 and bottom_only(cut):
+        cut += 1
+    if cut > x0:
+        main = _ink_box(mask, width, cut, x1)
+        dot = _ink_box(mask, width, x0, cut - 1)
+        if _looks_like_dot(dot, main):
+            return main, dot, None
 
-    main = _ink_box(mask, width, x0, cut - 1)
-    dot = _ink_box(mask, width, cut, x1)
-    if main is None or dot is None:
-        return box, None
-
-    dot_height = dot[3] - dot[1] + 1
-    if dot_height > 0.35 * bounding_height:
-        return box, None
-    return main, dot
+    return box, None, None
 
 
 def _inside(
@@ -491,26 +649,25 @@ def recognize(
     threshold: int = 0,
     invert: str = INVERT_AUTO,
     min_confidence: float = 0.55,
+    require_dot: bool = False,
 ) -> Recognition:
     """Legge il valore mostrato dal multimetro dentro la regione ``roi``.
 
     ``roi`` e' normalizzata (x, y, larghezza, altezza) su ``frame``. La funzione
     non solleva eccezioni: ogni problema diventa un :class:`Recognition` con
     ``accepted = False`` e una motivazione leggibile.
+
+    Con ``require_dot`` una lettura senza punto decimale viene rifiutata: se il
+    punto non si vede, il numero puo' essere dieci o cento volte quello vero, e
+    meglio non pubblicarlo affatto.
     """
     if invert not in INVERT_MODES:
         invert = INVERT_AUTO
 
-    x, y, w, h = (max(0.0, min(1.0, float(part))) for part in roi)
-    if w <= 0.0 or h <= 0.0:
-        return Recognition("", None, 0, 0.0, False, "regione di interesse vuota")
-
-    x0 = min(frame.width - 1, int(round(x * frame.width)))
-    y0 = min(frame.height - 1, int(round(y * frame.height)))
-    x1 = min(frame.width, max(x0 + 2, x0 + int(round(w * frame.width))))
-    y1 = min(frame.height, max(y0 + 2, y0 + int(round(h * frame.height))))
-    if x1 - x0 < 8 or y1 - y0 < 8:
-        return Recognition("", None, 0, 0.0, False, "regione di interesse troppo piccola")
+    box, problem = _roi_bounds(frame, roi)
+    if box is None:
+        return Recognition("", None, 0, 0.0, False, problem)
+    x0, y0, x1, y1 = box
 
     mask, used_threshold, inverted, width, height = _binarize(
         frame, (x0, y0, x1, y1), threshold, invert
@@ -528,12 +685,14 @@ def recognize(
         box = _ink_box(mask, width, run_x0, run_x1)
         if box is None:
             continue
-        main, dot = _split_decimal_point(mask, width, box)
-        # Se il punto non era attaccato alla cifra resta un rettangolo a se',
-        # che verra' riconosciuto come punto nelle iterazioni successive.
-        boxes.append((main, dot is not None))
-        if dot is not None:
-            boxes.append((dot, False))
+        main, leading_dot, trailing_dot = _split_decimal_point(mask, width, box)
+        # Un punto staccato dal lato sinistro appartiene alla cifra precedente:
+        # va messo prima del glifo, cosi' il ciclo lo attribuisce a quella.
+        if leading_dot is not None:
+            boxes.append((leading_dot, False))
+        boxes.append((main, trailing_dot is not None))
+        if trailing_dot is not None:
+            boxes.append((trailing_dot, False))
 
     if not boxes:
         return Recognition(
@@ -636,6 +795,12 @@ def recognize(
     if not VALID_TEXT.match(text) or len(text) > 12:
         return Recognition(
             text, None, 0, worst, False, f"testo non numerico: {text}",
+            inverted, used_threshold, tuple(glyphs),
+        )
+
+    if require_dot and "." not in text:
+        return Recognition(
+            text, None, 0, worst, False, "punto decimale non riconosciuto",
             inverted, used_threshold, tuple(glyphs),
         )
 

@@ -4,7 +4,15 @@ from __future__ import annotations
 
 import unittest
 
-from ex540.vision import Frame, INVERT_DARK, INVERT_LIGHT, otsu_threshold, recognize
+from ex540.vision import (
+    Frame,
+    INVERT_DARK,
+    INVERT_LIGHT,
+    adjust_frame,
+    adjustment_lut,
+    otsu_threshold,
+    recognize,
+)
 from tests.vision_fixtures import render
 
 FULL = (0.0, 0.0, 1.0, 1.0)
@@ -146,6 +154,24 @@ class RecognitionTest(unittest.TestCase):
         self.assertFalse(strict.accepted)
         self.assertIn("soglia", strict.reason or "")
 
+    def test_require_dot_rejects_a_reading_without_it(self) -> None:
+        frame = render("1234").to_frame()
+        result = recognize(frame, FULL, require_dot=True)
+        self.assertFalse(result.accepted)
+        self.assertIsNone(result.value)
+        self.assertEqual(result.text, "1234")
+        self.assertIn("punto", result.reason or "")
+
+    def test_require_dot_keeps_a_dotted_reading(self) -> None:
+        result = recognize(render("12.34").to_frame(), FULL, require_dot=True)
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "12.34")
+        self.assertEqual(result.decimals, 2)
+
+    def test_dot_is_not_required_by_default(self) -> None:
+        """Il riconoscitore resta generale: e' la telecamera a chiedere il punto."""
+        self.assertTrue(recognize(render("1234").to_frame(), FULL).accepted)
+
     def test_tiny_roi(self) -> None:
         frame = render("8").to_frame()
         result = recognize(frame, (0.4, 0.4, 0.001, 0.001))
@@ -156,6 +182,124 @@ class RecognitionTest(unittest.TestCase):
         result = recognize(render("1").to_frame(), FULL)
         self.assertTrue(result.accepted)
         self.assertEqual(result.glyphs[0].segments, ("B", "C"))
+
+
+class AdjustmentTest(unittest.TestCase):
+    """Correzioni immagine: luminosita', contrasto, gamma, auto-livelli."""
+
+    def test_neutral_settings_do_nothing(self) -> None:
+        frame = render("12.34").to_frame()
+        self.assertIsNone(adjustment_lut(frame, FULL))
+
+    def test_brightness_shifts_the_levels(self) -> None:
+        frame = Frame(20, 20, bytes([100]) * 400)
+        lut = adjustment_lut(frame, FULL, brightness=40)
+        self.assertIsNotNone(lut)
+        self.assertEqual(lut[100], 140)
+        self.assertEqual(adjust_frame(frame, lut).gray[0], 140)
+
+    def test_contrast_expands_around_mid_gray(self) -> None:
+        frame = Frame(10, 10, bytes([100]) * 100)
+        lut = adjustment_lut(frame, FULL, contrast=2.0)
+        self.assertEqual(lut[100], 72)  # 128 + (100 - 128) * 2
+        self.assertEqual(lut[128], 128)
+
+    def test_gamma_brightens_midtones(self) -> None:
+        frame = Frame(10, 10, bytes([64]) * 100)
+        lut = adjustment_lut(frame, FULL, gamma=2.0)
+        self.assertGreater(lut[64], 64)
+        self.assertEqual(lut[0], 0)
+        self.assertEqual(lut[255], 255)
+
+    def test_auto_levels_stretch_the_region(self) -> None:
+        width, height = 32, 16
+        pixels = bytearray()
+        for _ in range(height):
+            for x in range(width):
+                pixels.append(60 + (100 * x) // (width - 1))
+        frame = Frame(width, height, bytes(pixels))
+        lut = adjustment_lut(frame, FULL, auto_levels=True)
+        self.assertIsNotNone(lut)
+        self.assertEqual(lut[60], 0)
+        self.assertEqual(lut[160], 255)
+
+    def test_auto_levels_ignores_a_flat_region(self) -> None:
+        frame = Frame(20, 20, bytes([60]) * 400)
+        self.assertIsNone(adjustment_lut(frame, FULL, auto_levels=True))
+
+    def test_auto_levels_recover_a_low_contrast_display(self) -> None:
+        frame = render("12.34", background=140, ink=110).to_frame()
+        lut = adjustment_lut(frame, FULL, auto_levels=True)
+        self.assertIsNotNone(lut)
+        result = recognize(adjust_frame(frame, lut), FULL)
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "12.34")
+
+    def test_adjusted_frame_is_still_recognized(self) -> None:
+        frame = render("12.34", background=170, ink=90).to_frame()
+        lut = adjustment_lut(frame, FULL, contrast=1.6, gamma=1.1)
+        self.assertIsNotNone(lut)
+        result = recognize(adjust_frame(frame, lut), FULL)
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "12.34")
+
+    def test_tiny_roi_has_no_histogram(self) -> None:
+        frame = render("8").to_frame()
+        self.assertIsNone(adjustment_lut(frame, (0.4, 0.4, 0.001, 0.001), auto_levels=True))
+
+
+class DecimalPointTest(unittest.TestCase):
+    """Il punto decimale va riconosciuto anche quando tocca la cifra."""
+
+    def test_dot_attached_to_a_narrow_digit(self) -> None:
+        # Su una "1" il punto e' a ridosso del glifo: il riquadro combinato e'
+        # stretto e il punto sembra "largo". Non deve sparire.
+        result = recognize(
+            render("1.5", dot_offset=-2).to_frame(), FULL, require_dot=True
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "1.5")
+        self.assertTrue(result.glyphs[0].dot)
+
+    def test_dot_fused_to_the_lower_right_segment(self) -> None:
+        # "5" e "6" hanno solo il segmento C sul bordo destro: il punto non
+        # deve mangiarsi il segmento e non deve sparire.
+        for text in ("5.12", "6.8"):
+            with self.subTest(text=text):
+                result = recognize(
+                    render(text, dot_offset=-2).to_frame(), FULL, require_dot=True
+                )
+                self.assertTrue(result.accepted, result.reason)
+                self.assertEqual(result.text, text)
+
+    def test_dot_touching_the_next_digit_stays_with_the_previous(self) -> None:
+        result = recognize(
+            render("1.5", dot_offset=3).to_frame(), FULL, require_dot=True
+        )
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "1.5")
+        self.assertTrue(result.glyphs[0].dot)
+
+    def test_segments_are_not_mistaken_for_dots(self) -> None:
+        for text in ("5", "6", "2", "15", "56"):
+            with self.subTest(text=text):
+                result = recognize(render(text).to_frame(), FULL)
+                self.assertTrue(result.accepted, result.reason)
+                self.assertNotIn(".", result.text)
+
+    def test_dot_survives_a_tall_region(self) -> None:
+        # Riquadro molto piu' alto del display: il punto ha pochi pixel e la
+        # soglia del rumore non deve scartarlo.
+        inner = render("1.5")
+        width, roi_height = inner.width, 480
+        top = (roi_height - inner.height) // 2
+        pixels = bytearray([205]) * (width * roi_height)
+        for y in range(inner.height):
+            row = (top + y) * width
+            pixels[row : row + width] = inner.gray[y * width : (y + 1) * width]
+        result = recognize(Frame(width, roi_height, bytes(pixels)), FULL, require_dot=True)
+        self.assertTrue(result.accepted, result.reason)
+        self.assertEqual(result.text, "1.5")
 
 
 if __name__ == "__main__":

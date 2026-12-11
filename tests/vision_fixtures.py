@@ -70,8 +70,13 @@ def render(
     blur: int = 0,
     padding: int = PADDING,
     seed: int = 1234,
+    dot_offset: int = 0,
 ) -> Canvas:
-    """Disegna ``text`` (cifre, ``.`` e ``-``) su un canvas in scala di grigi."""
+    """Disegna ``text`` (cifre, ``.`` e ``-``) su un canvas in scala di grigi.
+
+    ``dot_offset`` sposta il punto decimale a destra (positivo) o a sinistra
+    (negativo): serve a simulare i display in cui il punto tocca la cifra.
+    """
     cells = [char for char in text if char != "."]
     width = padding * 2 + len(cells) * (DIGIT_WIDTH + DIGIT_GAP) - DIGIT_GAP + DOT_SPACE
     height = padding * 2 + DIGIT_HEIGHT
@@ -96,7 +101,7 @@ def render(
     index = text.find(".")
     if index > 0:
         digit_cell = len([char for char in text[:index] if char != "."]) - 1
-        dot_x = padding + digit_cell * (DIGIT_WIDTH + DIGIT_GAP) + DIGIT_WIDTH + 2
+        dot_x = padding + digit_cell * (DIGIT_WIDTH + DIGIT_GAP) + DIGIT_WIDTH + 2 + dot_offset
         dot_y = padding + DIGIT_HEIGHT - STROKE
         canvas.rect(dot_x, dot_y, dot_x + STROKE, dot_y + STROKE, ink)
 

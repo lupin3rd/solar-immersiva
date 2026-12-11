@@ -18,7 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .vision import INVERT_AUTO, INVERT_MODES
+from .vision import (
+    BRIGHTNESS_RANGE,
+    CONTRAST_RANGE,
+    GAMMA_RANGE,
+    INVERT_AUTO,
+    INVERT_MODES,
+)
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +35,10 @@ SOURCES = ("serial", "camera")
 
 #: Backend di acquisizione video: "auto" sceglie opencv se c'e', poi ffmpeg.
 CAMERA_BACKENDS = ("auto", "opencv", "ffmpeg")
+
+#: I valori dei controlli hardware dipendono dal driver della webcam: si
+#: accettano numeri interi ragionevoli e si lascia al driver l'ultima parola.
+HARDWARE_VALUE_RANGE = (-1_000_000, 1_000_000)
 
 
 class ConfigError(ValueError):
@@ -230,6 +240,62 @@ class SerialSource:
 
 
 @dataclass
+class CameraHardware:
+    """Controlli hardware della webcam, applicati dal backend OpenCV.
+
+    ``None`` significa "lascia com'e'": ogni webcam espone valori e intervalli
+    diversi (spesso li si legge con ``v4l2-ctl --list-ctrls``), quindi si tocca
+    solo quello che l'utente ha indicato. Con il backend ``ffmpeg`` questi
+    controlli non sono disponibili.
+    """
+
+    brightness: int | None = None
+    contrast: int | None = None
+    gain: int | None = None
+    exposure: int | None = None
+    auto_exposure: bool | None = None
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "CameraHardware":
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise ConfigError("sources.camera.hardware: atteso un oggetto")
+
+        def number(name: str) -> int | None:
+            value = raw.get(name)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return None
+            number = _as_int(value, f"sources.camera.hardware.{name}")
+            if not HARDWARE_VALUE_RANGE[0] <= number <= HARDWARE_VALUE_RANGE[1]:
+                raise ConfigError(
+                    f"sources.camera.hardware.{name} deve stare fra "
+                    f"{HARDWARE_VALUE_RANGE[0]} e {HARDWARE_VALUE_RANGE[1]}"
+                )
+            return number
+
+        auto = raw.get("auto_exposure")
+        return cls(
+            brightness=number("brightness"),
+            contrast=number("contrast"),
+            gain=number("gain"),
+            exposure=number("exposure"),
+            auto_exposure=(
+                None if auto is None else _as_bool(auto, "sources.camera.hardware.auto_exposure")
+            ),
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "brightness": self.brightness,
+            "contrast": self.contrast,
+            "gain": self.gain,
+            "exposure": self.exposure,
+            "auto_exposure": self.auto_exposure,
+        }
+
+
+@dataclass
 class CameraSource:
     """Sorgente video: webcam puntata sul display del multimetro."""
 
@@ -243,6 +309,18 @@ class CameraSource:
     threshold: int = 0
     invert: str = INVERT_AUTO
     min_confidence: float = 0.55
+    #: Correzioni immagine applicate prima del riconoscimento (anteprima
+    #: compresa): servono quando la luce ambientale cambia.
+    brightness: int = 0
+    contrast: float = 1.0
+    gamma: float = 1.0
+    #: Allarga i livelli della regione di interesse fra l'1% e il 99%.
+    auto_levels: bool = False
+    #: Controlli hardware (solo backend OpenCV): esposizione, guadagno, ...
+    hardware: CameraHardware = field(default_factory=CameraHardware)
+    #: Scarta le letture in cui il punto decimale non e' stato riconosciuto:
+    #: senza punto il numero puo' valere dieci o cento volte quello vero.
+    require_dot: bool = True
     unit: str = "V DC"
 
     @classmethod
@@ -264,6 +342,16 @@ class CameraSource:
             min_confidence=_as_float(
                 raw.get("min_confidence", cls.min_confidence), "sources.camera.min_confidence"
             ),
+            brightness=_as_int(raw.get("brightness", cls.brightness), "sources.camera.brightness"),
+            contrast=_as_float(raw.get("contrast", cls.contrast), "sources.camera.contrast"),
+            gamma=_as_float(raw.get("gamma", cls.gamma), "sources.camera.gamma"),
+            auto_levels=_as_bool(
+                raw.get("auto_levels", cls.auto_levels), "sources.camera.auto_levels"
+            ),
+            hardware=CameraHardware.from_dict(raw.get("hardware")),
+            require_dot=_as_bool(
+                raw.get("require_dot", cls.require_dot), "sources.camera.require_dot"
+            ),
             unit=_as_text(raw.get("unit", cls.unit), "sources.camera.unit"),
         )
         if camera.backend not in CAMERA_BACKENDS:
@@ -282,6 +370,21 @@ class CameraSource:
             )
         if not 0.0 <= camera.min_confidence <= 1.0:
             raise ConfigError("sources.camera.min_confidence deve stare fra 0 e 1")
+        if not BRIGHTNESS_RANGE[0] <= camera.brightness <= BRIGHTNESS_RANGE[1]:
+            raise ConfigError(
+                "sources.camera.brightness deve stare fra "
+                f"{BRIGHTNESS_RANGE[0]} e {BRIGHTNESS_RANGE[1]}"
+            )
+        if not CONTRAST_RANGE[0] <= camera.contrast <= CONTRAST_RANGE[1]:
+            raise ConfigError(
+                "sources.camera.contrast deve stare fra "
+                f"{CONTRAST_RANGE[0]} e {CONTRAST_RANGE[1]}"
+            )
+        if not GAMMA_RANGE[0] <= camera.gamma <= GAMMA_RANGE[1]:
+            raise ConfigError(
+                "sources.camera.gamma deve stare fra "
+                f"{GAMMA_RANGE[0]} e {GAMMA_RANGE[1]}"
+            )
         if len(camera.unit) > 16:
             raise ConfigError("sources.camera.unit: massimo 16 caratteri")
         return camera
@@ -298,6 +401,12 @@ class CameraSource:
             "threshold": self.threshold,
             "invert": self.invert,
             "min_confidence": self.min_confidence,
+            "brightness": self.brightness,
+            "contrast": self.contrast,
+            "gamma": self.gamma,
+            "auto_levels": self.auto_levels,
+            "hardware": self.hardware.to_dict(),
+            "require_dot": self.require_dot,
             "unit": self.unit,
         }
 

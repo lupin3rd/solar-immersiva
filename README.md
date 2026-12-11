@@ -109,13 +109,62 @@ La seconda sorgente legge lo stesso valore che il multimetro mostra a display.
 La pipeline (`ex540/vision.py`, Python puro, nessuna dipendenza) è:
 
 1. ritaglio della **regione di interesse** scelta dall'utente;
-2. soglia di Otsu con polarità automatica (display normale o retroilluminato);
-3. proiezione delle colonne → separazione delle cifre; il punto decimale, che
-   spesso tocca la cifra, viene staccato e attribuito;
-4. lettura dei sette segmenti di ogni cifra e ricostruzione del numero;
-5. **stabilizzazione**: un valore nuovo viene pubblicato solo dopo due
+2. **correzioni immagine** (luminosità, contrasto, gamma e auto-livelli),
+   applicate anche all'anteprima: nella GUI si vede quello che vede il
+   riconoscitore;
+3. soglia di Otsu con polarità automatica (display normale o retroilluminato);
+4. proiezione delle colonne → separazione delle cifre; il punto decimale, che
+   spesso tocca la cifra, viene staccato e attribuito (anche quando si fonde
+   con il segmento: punto e segmento si distinguono per altezza e forma);
+5. **controllo del punto**: se il punto decimale non viene riconosciuto la
+   lettura viene scartata (`require_dot`, attivo di default). Senza punto il
+   numero può valere dieci o cento volte quello vero ed è meglio non usarlo.
+   Sull'anteprima una pastiglia verde segna il punto riconosciuto: se non
+   compare, controlla che il punto sia dentro il riquadro della regione e che
+   il display abbia contrasto sufficiente. Quando la telecamera produce
+   fotogrammi ma scarta le letture, lo stato diventa **«letture scartate»** e
+   il motivo (per esempio «punto decimale non riconosciuto») compare sia sotto
+   la misura sia nella scheda telecamera;
+6. lettura dei sette segmenti di ogni cifra e ricostruzione del numero;
+7. **stabilizzazione**: un valore nuovo viene pubblicato solo dopo due
    fotogrammi identici, così un singolo fotogramma mosso non fa saltare la
    lancetta.
+
+### Luce variabile
+
+Un display ripreso da una webcam cambia luminosità con la luce della stanza:
+controluce, riflessi e ombre spostano i livelli e la soglia automatica da sola
+non basta. Le correzioni immagine si applicano **prima** del riconoscimento
+(anteprima compresa) e sono in `ex540-config.json`, sezione
+`sources.camera`:
+
+| Campo | Effetto |
+|---|---|
+| `brightness` | sposta i livelli, da -100 a 100 (0 = neutro) |
+| `contrast` | allarga i livelli attorno al grigio medio, 0.5..2.5 (1 = neutro) |
+| `gamma` | schiarisce o scurisce i mezzitoni, 0.3..3 (1 = neutro) |
+| `auto_levels` | riporta i livelli della regione fra l'1% e il 99% (default `false`) |
+
+Con luce che cambia durante la giornata conviene attivare **auto-livelli**:
+ogni fotogramma riallarga il contrasto della regione, il display resta leggibile
+e non serve ritoccare i cursori. Se la regione è piatta (display spento, buio
+totale) l'auto-livelli non interviene, per non amplificare solo il rumore.
+Luminosità, contrasto e gamma restano utili per correggere un'esposizione
+sbagliata in modo fisso; il valore della soglia usata compare nella scheda
+telecamera per capire cosa sta facendo il riconoscitore.
+
+### Controlli hardware (opzionali)
+
+Luminosità, contrasto, guadagno ed esposizione si possono impostare anche
+**sulla webcam** (`sources.camera.hardware`), non solo in software. Valgono
+però solo con il backend `opencv`: con `ffmpeg` vengono ignorati e la scheda
+telecamera lo segnala. I valori e gli intervalli dipendono dal driver (per
+V4L2 si leggono con `v4l2-ctl -d /dev/video2 --list-ctrls`); per questo ogni
+campo è opzionale e vuoto/`null` significa "lascia com'è". Se si imposta
+`exposure` senza dire nulla su `auto_exposure`, il server passa
+automaticamente in esposizione manuale, altrimenti il valore verrebbe
+ignorato dal driver. La scheda telecamera mostra anche quali controlli sono
+stati rifiutati.
 
 ### Due letture che si aiutano
 
@@ -149,7 +198,9 @@ Nella dashboard, scheda *Telecamera*:
   (trascinabile: spostalo sulle cifre) e i riquadri delle cifre riconosciute;
 - valore letto, affidabilità in percentuale e motivo dello scarto;
 - impostazioni: dispositivo, risoluzione, fotogrammi/s, unità mostrata,
-  affidabilità minima, polarità e soglia.
+  affidabilità minima, polarità, soglia, luminosità, contrasto, gamma,
+  auto-livelli, controlli hardware (luminosità, contrasto, guadagno,
+  esposizione) e "scarta se manca il punto decimale".
 
 Acquisizione (`ex540/camera.py`) con due backend, scelti a runtime:
 
@@ -373,6 +424,18 @@ WantedBy=multi-user.target
       "threshold": 0,
       "invert": "auto",
       "min_confidence": 0.55,
+      "brightness": 0,
+      "contrast": 1.0,
+      "gamma": 1.0,
+      "auto_levels": false,
+      "hardware": {
+        "brightness": null,
+        "contrast": null,
+        "gain": null,
+        "exposure": null,
+        "auto_exposure": null
+      },
+      "require_dot": true,
       "unit": "V DC"
     }
   }
@@ -394,6 +457,16 @@ WantedBy=multi-user.target
 | `camera.threshold` | `0` = soglia automatica di Otsu, altrimenti 1..255 |
 | `camera.invert` | `auto`, `dark` (segmenti scuri) o `light` (retroilluminato) |
 | `camera.min_confidence` | sotto questa affidabilità la lettura viene scartata |
+| `camera.brightness` | luminosità, -100..100 (0 = neutra) |
+| `camera.contrast` | contrasto attorno al grigio medio, 0.5..2.5 (1 = neutro) |
+| `camera.gamma` | gamma dei mezzitoni, 0.3..3 (1 = neutro) |
+| `camera.auto_levels` | allarga i livelli della regione fra 1% e 99% (default `false`) |
+| `camera.hardware.brightness` | luminosità hardware (solo OpenCV; `null` = non toccare) |
+| `camera.hardware.contrast` | contrasto hardware (solo OpenCV) |
+| `camera.hardware.gain` | guadagno hardware (solo OpenCV) |
+| `camera.hardware.exposure` | esposizione hardware (solo OpenCV; passa in manuale) |
+| `camera.hardware.auto_exposure` | `true`/`false`/`null`: esposizione automatica, manuale o invariata |
+| `camera.require_dot` | scarta le letture senza punto decimale (default `true`) |
 | `camera.unit` | unità mostrata accanto al valore (non viene letta dal display) |
 
 La configurazione si applica a caldo: accendere la telecamera non richiede di

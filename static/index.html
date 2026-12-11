@@ -86,7 +86,8 @@
   }
 
   .status[data-state="live"]     { color: var(--live); }
-  .status[data-state="waiting"]  { color: var(--wait); }
+  .status[data-state="waiting"],
+  .status[data-state="rejecting"] { color: var(--wait); }
   .status[data-state="searching"],
   .status[data-state="error"],
   .status[data-state="offline"]  { color: var(--error); }
@@ -519,6 +520,7 @@
 
   .src-settings[open] summary { color: var(--text); }
   .src-settings .out-grid { margin-top: 10px; }
+  .src-settings .out-grid .src-pick { grid-column: 1 / -1; }
 
   .src-fallback {
     display: flex;
@@ -836,6 +838,42 @@
             <label class="field">soglia (0 = auto)
               <input id="camThreshold" type="number" min="0" max="255" step="1">
             </label>
+            <label class="field">luminosità
+              <input id="camBrightness" type="number" min="-100" max="100" step="1">
+            </label>
+            <label class="field">contrasto %
+              <input id="camContrast" type="number" min="50" max="250" step="5">
+            </label>
+            <label class="field">gamma
+              <input id="camGamma" type="number" min="0.3" max="3" step="0.05">
+            </label>
+            <label class="src-pick">
+              <input type="checkbox" id="camAutoLevels">
+              <span>auto-livelli (si adatta alla luce)</span>
+            </label>
+            <label class="field">luminosità HW
+              <input id="hwBrightness" type="number" step="1" placeholder="auto">
+            </label>
+            <label class="field">contrasto HW
+              <input id="hwContrast" type="number" step="1" placeholder="auto">
+            </label>
+            <label class="field">guadagno HW
+              <input id="hwGain" type="number" step="1" placeholder="auto">
+            </label>
+            <label class="field">esposizione HW
+              <input id="hwExposure" type="number" step="1" placeholder="auto">
+            </label>
+            <label class="field">esposizione auto HW
+              <select id="hwAutoExposure">
+                <option value="">lascia com'è</option>
+                <option value="true">automatica</option>
+                <option value="false">manuale</option>
+              </select>
+            </label>
+            <label class="src-pick">
+              <input type="checkbox" id="camRequireDot" checked>
+              <span>scarta se manca il punto decimale</span>
+            </label>
           </div>
           <div class="out-footer">
             <button type="button" id="camApply">applica</button>
@@ -1006,6 +1044,16 @@
     camConfidence: $("camConfidence"),
     camInvert: $("camInvert"),
     camThreshold: $("camThreshold"),
+    camBrightness: $("camBrightness"),
+    camContrast: $("camContrast"),
+    camGamma: $("camGamma"),
+    camAutoLevels: $("camAutoLevels"),
+    hwBrightness: $("hwBrightness"),
+    hwContrast: $("hwContrast"),
+    hwGain: $("hwGain"),
+    hwExposure: $("hwExposure"),
+    hwAutoExposure: $("hwAutoExposure"),
+    camRequireDot: $("camRequireDot"),
     fallbackEnabled: $("fallbackEnabled"),
     fallbackAfter: $("fallbackAfter"),
     fuseEnabled: $("fuseEnabled"),
@@ -1060,6 +1108,7 @@
   const LABELS = {
     live: "live",
     waiting: "in attesa di segnale",
+    rejecting: "letture scartate",
     searching: "ricevitore non trovato",
     error: "errore",
     off: "sorgente spenta",
@@ -1079,6 +1128,8 @@
     waiting:
       "Telecamera attiva ma nessuna cifra valida: inquadra il display, trascina il " +
       "riquadro giallo sull'area dei numeri e controlla affidabilit\u00e0, polarit\u00e0 e messa a fuoco.",
+    rejecting:
+      "La telecamera vede il display ma scarta le letture.",
     error:
       "Problema con la telecamera: controlla dispositivo e risoluzione nelle " +
       "impostazioni della scheda \u00abTelecamera\u00bb.",
@@ -1088,7 +1139,15 @@
 
   function hintFor(next) {
     const kind = sources.effective || sources.active;
-    if (kind === "camera") return CAMERA_HINTS[next] || "";
+    if (kind === "camera") {
+      if (next === "rejecting") {
+        const reading = sources.camera.snapshot && sources.camera.snapshot.reading;
+        const why = reading && reading.reason ? escapeHtml(reading.reason) : null;
+        return CAMERA_HINTS.rejecting + (why ? ` Motivo: <strong>${why}</strong>.` : "") +
+          " Controlla la scheda \u00abTelecamera\u00bb: punto decimale, affidabilit\u00e0, esposizione.";
+      }
+      return CAMERA_HINTS[next] || "";
+    }
     return HINTS[next] || "";
   }
 
@@ -1324,6 +1383,9 @@
     src.fallbackAfter, src.matchTolerance,
     src.camDevice, src.camWidth, src.camHeight, src.camFps,
     src.camUnit, src.camConfidence, src.camInvert, src.camThreshold,
+    src.camBrightness, src.camContrast, src.camGamma, src.camAutoLevels,
+    src.hwBrightness, src.hwContrast, src.hwGain, src.hwExposure, src.hwAutoExposure,
+    src.camRequireDot,
   ];
 
   const isEditing = () => configFields().includes(document.activeElement);
@@ -1372,6 +1434,18 @@
         src.camConfidence.value = String(cfg.sources.camera.min_confidence);
         src.camInvert.value = cfg.sources.camera.invert;
         src.camThreshold.value = String(cfg.sources.camera.threshold);
+        src.camBrightness.value = String(cfg.sources.camera.brightness);
+        src.camContrast.value = String(Math.round(cfg.sources.camera.contrast * 100));
+        src.camGamma.value = String(cfg.sources.camera.gamma);
+        src.camAutoLevels.checked = cfg.sources.camera.auto_levels === true;
+        const hardware = cfg.sources.camera.hardware || {};
+        src.hwBrightness.value = hardware.brightness == null ? "" : String(hardware.brightness);
+        src.hwContrast.value = hardware.contrast == null ? "" : String(hardware.contrast);
+        src.hwGain.value = hardware.gain == null ? "" : String(hardware.gain);
+        src.hwExposure.value = hardware.exposure == null ? "" : String(hardware.exposure);
+        src.hwAutoExposure.value =
+          hardware.auto_exposure == null ? "" : String(hardware.auto_exposure);
+        src.camRequireDot.checked = cfg.sources.camera.require_dot !== false;
         if (!dragging) {
           roi = { ...cfg.sources.camera.roi };
           drawOverlay();
@@ -1384,6 +1458,11 @@
     }
 
     updateGauge();
+  }
+
+  function intOrNull(text) {
+    const value = String(text ?? "").trim();
+    return value === "" ? null : Number.parseInt(value, 10);
   }
 
   function currentConfig() {
@@ -1424,6 +1503,20 @@
           threshold: Number.parseInt(src.camThreshold.value, 10),
           invert: src.camInvert.value,
           min_confidence: Number.parseFloat(src.camConfidence.value),
+          brightness: Number.parseInt(src.camBrightness.value, 10),
+          contrast: Number.parseFloat(src.camContrast.value) / 100,
+          gamma: Number.parseFloat(src.camGamma.value),
+          auto_levels: src.camAutoLevels.checked,
+          hardware: {
+            brightness: intOrNull(src.hwBrightness.value),
+            contrast: intOrNull(src.hwContrast.value),
+            gain: intOrNull(src.hwGain.value),
+            exposure: intOrNull(src.hwExposure.value),
+            auto_exposure: src.hwAutoExposure.value === ""
+              ? null
+              : src.hwAutoExposure.value === "true",
+          },
+          require_dot: src.camRequireDot.checked,
           unit: src.camUnit.value.trim(),
         },
       },
@@ -1539,6 +1632,7 @@
   const STATE_NAMES = {
     live: "live",
     waiting: "nessuna lettura",
+    rejecting: "letture scartate",
     searching: "in ricerca",
     error: "errore",
     off: "spenta",
@@ -1679,7 +1773,21 @@
     }
     if (reading) {
       parts.push(`affidabilità ${Math.round((reading.confidence || 0) * 100)}%`);
+      if (reading.threshold) parts.push(`soglia ${reading.threshold}`);
       if (!reading.accepted && reading.reason) parts.push(reading.reason);
+    }
+    const hardware = snapshot.hardware || {};
+    const rejected = Object.keys(hardware).filter((name) => !hardware[name]);
+    const wanted = (settings.camera && settings.camera.hardware) || {};
+    const configured = Object.values(wanted).some((value) => value !== null && value !== undefined);
+    if (rejected.length) {
+      const names = {
+        brightness: "luminosità", contrast: "contrasto", gain: "guadagno",
+        exposure: "esposizione", auto_exposure: "esposizione auto",
+      };
+      parts.push(`hardware rifiutato: ${rejected.map((name) => names[name] || name).join(", ")}`);
+    } else if (configured && snapshot.backend && snapshot.backend !== "opencv") {
+      parts.push("hardware solo con backend opencv");
     }
     if (snapshot.error) parts.push(snapshot.error);
     return parts.join(" · ");
@@ -1830,6 +1938,12 @@
         ctx.strokeRect(glyph.x, glyph.y, glyph.w, glyph.h);
         ctx.fillStyle = glyph.char === "?" ? "#ff5c6c" : "#3ddc97";
         ctx.fillText(glyph.char, glyph.x, Math.max(10 * scale, glyph.y - 2 * scale));
+        if (glyph.dot) {
+          // Pastiglia dove il punto decimale e' stato riconosciuto: se non
+          // compare, il punto non e' entrato nella regione o non si vede.
+          const size = Math.max(2, Math.round(glyph.h * 0.14));
+          ctx.fillRect(glyph.x + glyph.w - size, glyph.y + glyph.h - size, size, size);
+        }
       }
     }
 
@@ -2132,6 +2246,18 @@
   });
 
   src.camApply.addEventListener("click", () => postConfig(true, "camera"));
+
+  // I cursori immagine si applicano da soli (con un attimo di pausa):
+  // trascinando si vede subito l'effetto nell'anteprima.
+  let adjustTimer = null;
+  const scheduleAdjust = () => {
+    clearTimeout(adjustTimer);
+    adjustTimer = setTimeout(() => postConfig(false, "camera"), 450);
+  };
+  for (const field of [src.camBrightness, src.camContrast, src.camGamma]) {
+    field.addEventListener("input", scheduleAdjust);
+  }
+  src.camAutoLevels.addEventListener("change", scheduleAdjust);
   src.camSettings.addEventListener("toggle", () => {
     if (src.camSettings.open) loadCameraDevices();
   });

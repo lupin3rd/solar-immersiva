@@ -81,6 +81,93 @@ class TestSources(unittest.TestCase):
         self.assertTrue(config.sources.serial.enabled)
         self.assertFalse(config.sources.camera.enabled)
         self.assertAlmostEqual(config.sources.camera.min_confidence, 0.55)
+        # Senza punto decimale il numero puo' essere cento volte il vero.
+        self.assertTrue(config.sources.camera.require_dot)
+        # Correzioni immagine neutre di default.
+        self.assertEqual(config.sources.camera.brightness, 0)
+        self.assertAlmostEqual(config.sources.camera.contrast, 1.0)
+        self.assertAlmostEqual(config.sources.camera.gamma, 1.0)
+        self.assertFalse(config.sources.camera.auto_levels)
+
+    def test_camera_image_adjustments(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(
+                sources={
+                    "camera": {
+                        "brightness": 25,
+                        "contrast": 1.4,
+                        "gamma": 0.8,
+                        "auto_levels": True,
+                    }
+                }
+            )
+        )
+        camera = config.sources.camera
+        self.assertEqual(camera.brightness, 25)
+        self.assertAlmostEqual(camera.contrast, 1.4)
+        self.assertAlmostEqual(camera.gamma, 0.8)
+        self.assertTrue(camera.auto_levels)
+
+    def test_camera_image_adjustments_are_validated(self) -> None:
+        cases = {
+            "luminosita": {"brightness": 200},
+            "contrasto": {"contrast": 4},
+            "gamma": {"gamma": 0},
+            "auto-livelli": {"auto_levels": "forse"},
+        }
+        for label, payload in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(ConfigError):
+                    AppConfig.from_dict(full_config(sources={"camera": payload}))
+
+    def test_camera_dot_check_can_be_disabled(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(sources={"camera": {"require_dot": False}})
+        )
+        self.assertFalse(config.sources.camera.require_dot)
+
+    def test_camera_hardware_controls(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(
+                sources={
+                    "camera": {
+                        "hardware": {
+                            "brightness": 128,
+                            "contrast": 32,
+                            "gain": 10,
+                            "exposure": 300,
+                            "auto_exposure": False,
+                        }
+                    }
+                }
+            )
+        )
+        hardware = config.sources.camera.hardware
+        self.assertEqual(hardware.brightness, 128)
+        self.assertEqual(hardware.contrast, 32)
+        self.assertEqual(hardware.gain, 10)
+        self.assertEqual(hardware.exposure, 300)
+        self.assertFalse(hardware.auto_exposure)
+
+    def test_camera_hardware_defaults_to_untouched(self) -> None:
+        hardware = AppConfig.from_dict(full_config()).sources.camera.hardware
+        self.assertIsNone(hardware.brightness)
+        self.assertIsNone(hardware.exposure)
+        self.assertIsNone(hardware.auto_exposure)
+
+    def test_camera_hardware_is_validated(self) -> None:
+        cases = {
+            "non un oggetto": "x",
+            "luminosita": {"brightness": "tanto"},
+            "fuori range": {"exposure": 5_000_000},
+            "auto non booleana": {"auto_exposure": "forse"},
+        }
+        for label, payload in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(ConfigError):
+                    AppConfig.from_dict(
+                        full_config(sources={"camera": {"hardware": payload}})
+                    )
 
     def test_full_camera_block(self) -> None:
         config = AppConfig.from_dict(

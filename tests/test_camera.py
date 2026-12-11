@@ -6,9 +6,16 @@ import time
 import unittest
 from unittest import mock
 
-from ex540.camera import STATE_LIVE, STATE_OFF, CameraCapture
+from ex540.camera import (
+    STATE_LIVE,
+    STATE_OFF,
+    STATE_REJECTING,
+    STATE_WAITING,
+    CameraCapture,
+    OpenCvSession,
+)
 from ex540.config import ConfigStore, Roi
-from ex540.vision import recognize
+from ex540.vision import Frame, recognize
 from tests.vision_fixtures import render
 
 FULL = (0.0, 0.0, 1.0, 1.0)
@@ -147,6 +154,175 @@ class ThreadTest(unittest.TestCase):
                 camera.stop()
 
         self.assertTrue(session.closed)
+
+
+class RequireDotTest(unittest.TestCase):
+    """Senza punto decimale la lettura non esce: sarebbe 10 o 100 volte il vero."""
+
+    def test_readings_without_the_dot_are_not_published(self) -> None:
+        events: list = []
+        store, camera = make_camera(events)
+        self.assertTrue(store.get().sources.camera.require_dot)
+        session = FakeSession(render("1234").to_frame())
+
+        with mock.patch("ex540.camera.open_session", return_value=session):
+            camera.start()
+            try:
+                time.sleep(0.5)
+                state = camera.state
+            finally:
+                camera.stop()
+
+        self.assertEqual(events, [])
+        self.assertEqual(state, STATE_WAITING)
+
+    def test_the_check_can_be_turned_off(self) -> None:
+        events: list = []
+        store, camera = make_camera(events)
+        store.get().sources.camera.require_dot = False
+        session = FakeSession(render("1234").to_frame())
+
+        with mock.patch("ex540.camera.open_session", return_value=session):
+            camera.start()
+            try:
+                deadline = time.time() + 5.0
+                while not events and time.time() < deadline:
+                    time.sleep(0.02)
+            finally:
+                camera.stop()
+
+        self.assertTrue(events)
+        self.assertEqual(events[0]["value"], 1234.0)
+
+    def test_rejected_readings_get_a_dedicated_state(self) -> None:
+        """Fotogrammi in arrivo ma letture scartate non sono \"nessun input\"."""
+        events: list = []
+        store, camera = make_camera(events)
+        session = FakeSession(render("1234").to_frame())  # senza punto
+
+        with mock.patch("ex540.camera.open_session", return_value=session), \
+             mock.patch("ex540.camera.STALE_AFTER", 0.1):
+            camera.start()
+            try:
+                deadline = time.time() + 5.0
+                while camera.state != STATE_REJECTING and time.time() < deadline:
+                    time.sleep(0.02)
+                state = camera.state
+            finally:
+                camera.stop()
+
+        self.assertEqual(state, STATE_REJECTING)
+        self.assertEqual(events, [])
+        reason = camera.snapshot()["reading"]["reason"]
+        self.assertIn("punto", reason or "")
+
+
+class AdjustmentTest(unittest.TestCase):
+    """Le correzioni immagine valgono anche per l'anteprima, non solo per la lettura."""
+
+    def test_preview_shows_the_adjusted_frame(self) -> None:
+        events: list = []
+        store, camera = make_camera(events)
+        store.get().sources.camera.brightness = 40
+        frame = Frame(24, 16, bytes([100]) * (24 * 16))
+        session = FakeSession(frame)
+
+        with mock.patch("ex540.camera.open_session", return_value=session):
+            camera.start()
+            try:
+                deadline = time.time() + 5.0
+                preview = None
+                while time.time() < deadline:
+                    preview = camera.latest_frame()
+                    if preview is not None:
+                        break
+                    time.sleep(0.02)
+            finally:
+                camera.stop()
+
+        self.assertIsNotNone(preview)
+        self.assertEqual(preview.gray[0], 140)
+
+
+class FakeCv2:
+    """Costanti di OpenCV usate dai controlli hardware."""
+
+    CAP_PROP_BRIGHTNESS = 10
+    CAP_PROP_CONTRAST = 11
+    CAP_PROP_GAIN = 14
+    CAP_PROP_EXPOSURE = 15
+    CAP_PROP_AUTO_EXPOSURE = 21
+
+
+class RecordingCapture:
+    def __init__(self, accepted: bool = True) -> None:
+        self.calls: list[tuple[int, float]] = []
+        self.accepted = accepted
+
+    def set(self, prop, value) -> bool:
+        self.calls.append((prop, float(value)))
+        return self.accepted
+
+
+class HardwareTest(unittest.TestCase):
+    """Controlli hardware (solo backend OpenCV): si tocca solo cio' che e' chiesto."""
+
+    def _session(self, store, capture=None) -> OpenCvSession:
+        session = OpenCvSession(store.get().sources.camera)
+        session._cv2 = FakeCv2
+        session._capture = capture or RecordingCapture()
+        return session
+
+    def test_only_the_requested_controls_are_set(self) -> None:
+        store = ConfigStore(None)
+        camera = store.get().sources.camera
+        camera.hardware.brightness = 120
+        camera.hardware.contrast = 40
+        session = self._session(store)
+
+        session._apply_hardware()
+
+        self.assertEqual(
+            session._capture.calls,
+            [(FakeCv2.CAP_PROP_BRIGHTNESS, 120.0), (FakeCv2.CAP_PROP_CONTRAST, 40.0)],
+        )
+        self.assertEqual(set(session.hardware), {"brightness", "contrast"})
+        self.assertTrue(all(session.hardware.values()))
+
+    def test_setting_exposure_switches_to_manual(self) -> None:
+        store = ConfigStore(None)
+        store.get().sources.camera.hardware.exposure = 300
+        with mock.patch("ex540.camera.sys.platform", "linux"):
+            session = self._session(store)
+            session._apply_hardware()
+
+        self.assertEqual(session._capture.calls[0], (FakeCv2.CAP_PROP_AUTO_EXPOSURE, 1.0))
+        self.assertEqual(session._capture.calls[1], (FakeCv2.CAP_PROP_EXPOSURE, 300.0))
+
+    def test_auto_exposure_can_be_explicit(self) -> None:
+        store = ConfigStore(None)
+        store.get().sources.camera.hardware.auto_exposure = True
+        with mock.patch("ex540.camera.sys.platform", "linux"):
+            session = self._session(store)
+            session._apply_hardware()
+
+        self.assertEqual(session._capture.calls, [(FakeCv2.CAP_PROP_AUTO_EXPOSURE, 3.0)])
+
+    def test_rejected_controls_are_reported(self) -> None:
+        store = ConfigStore(None)
+        store.get().sources.camera.hardware.gain = 10
+        session = self._session(store, RecordingCapture(accepted=False))
+
+        session._apply_hardware()
+
+        self.assertEqual(session.hardware, {"gain": False})
+
+    def test_changing_hardware_reopens_the_camera(self) -> None:
+        store, _ = make_camera([])
+        source = store.get().sources.camera
+        before = CameraCapture._capture_fingerprint(source)
+        source.hardware.gain = 42
+        self.assertNotEqual(before, CameraCapture._capture_fingerprint(source))
 
 
 if __name__ == "__main__":
