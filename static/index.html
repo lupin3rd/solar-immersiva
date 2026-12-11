@@ -776,6 +776,9 @@
           <span id="serialValue">—</span><span class="src-unit" id="serialUnit"></span>
         </div>
         <p class="src-meta" id="serialMeta">porta —</p>
+        <label class="field">porta seriale
+          <select id="serialPort"></select>
+        </label>
         <label class="src-pick">
           <input type="radio" name="activeSource" value="serial" id="pickSerial">
           <span>alimenta lancetta e uscita</span>
@@ -1027,6 +1030,8 @@
     activeBadge: $("activeBadge"),
     hint: $("srcHint"),
     serialEnabled: $("serialEnabled"),
+    serialPort: $("serialPort"),
+    serialPort: $("serialPort"),
     cameraEnabled: $("cameraEnabled"),
     pickSerial: $("pickSerial"),
     pickCamera: $("pickCamera"),
@@ -1118,7 +1123,7 @@
   const HINTS = {
     live: "Lettura in corso, un campione al secondo.",
     waiting: "Porta seriale aperta ma nessun dato. Tieni premuto <strong>BACKLIGHT</strong> per ~2&nbsp;s sul multimetro: deve comparire l'icona <strong>RF</strong> e lampeggiare il LED sul ricevitore.",
-    searching: "Ricevitore USB non rilevato. Controlla che la chiavetta sia inserita.",
+    searching: "Ricevitore USB non rilevato. Controlla che la chiavetta sia inserita e scegli la porta nella scheda «Seriale RF».",
     error: "Impossibile aprire la porta seriale.",
     offline: "Connessione al server persa, tento di riconnettermi…",
   };
@@ -1390,7 +1395,7 @@
     gauge.minInput, gauge.maxInput, out.mode,
     out.oscHost, out.oscPort, out.oscAddress,
     out.midiPort, out.midiChannel, out.midiControl,
-    src.fallbackAfter, src.matchTolerance,
+    src.fallbackAfter, src.matchTolerance, src.serialPort,
     src.camDevice, src.camWidth, src.camHeight, src.camFps,
     src.camUnit, src.camConfidence, src.camInvert, src.camThreshold,
     src.camBrightness, src.camContrast, src.camGamma, src.camAutoLevels,
@@ -1439,6 +1444,7 @@
         src.fuseEnabled.checked = cfg.sources.fuse;
         src.matchTolerance.value = String(Math.round(cfg.sources.match_tolerance * 100));
         src.serialEnabled.checked = cfg.sources.serial.enabled;
+        setSerialSelection(cfg.sources.serial.port);
         src.cameraEnabled.checked = cfg.sources.camera.enabled;
         src.camDevice.value = cfg.sources.camera.device;
         src.camWidth.value = String(cfg.sources.camera.width);
@@ -1505,7 +1511,7 @@
         fallback_after: Number.parseFloat(src.fallbackAfter.value),
         fuse: src.fuseEnabled.checked,
         match_tolerance: Number.parseFloat(src.matchTolerance.value) / 100,
-        serial: { enabled: src.serialEnabled.checked },
+        serial: { enabled: src.serialEnabled.checked, port: src.serialPort.value },
         camera: {
           enabled: src.cameraEnabled.checked,
           backend: camera.backend || "auto",
@@ -2073,6 +2079,44 @@
     dragging = null;
   });
 
+  // ------------------------------------------------------------ porta seriale
+
+  function setSerialSelection(port) {
+    const value = port || "";
+    const options = [...src.serialPort.options];
+    if (value && !options.some((option) => option.value === value)) {
+      const extra = document.createElement("option");
+      extra.value = value;
+      extra.textContent = `${value} (non presente)`;
+      src.serialPort.append(extra);
+    }
+    src.serialPort.value = value;
+  }
+
+  async function loadSerialPorts() {
+    try {
+      const response = await fetch("/api/serial/ports");
+      const data = await response.json();
+      const current = src.serialPort.value;
+      src.serialPort.replaceChildren();
+      const auto = document.createElement("option");
+      auto.value = "";
+      auto.textContent = "automatica (CP210x)";
+      src.serialPort.append(auto);
+      for (const port of data.ports || []) {
+        const option = document.createElement("option");
+        option.value = port.device;
+        option.textContent = port.cp210x
+          ? `${port.device} · CP210x`
+          : `${port.device}${port.description ? ` · ${port.description}` : ""}`;
+        src.serialPort.append(option);
+      }
+      setSerialSelection(current);
+    } catch {
+      /* senza elenco resta l'autodetect */
+    }
+  }
+
   async function loadCameraDevices() {
     try {
       const response = await fetch("/api/camera/devices");
@@ -2235,6 +2279,12 @@
     postConfig(true);
   });
 
+  // La lista delle porte puo' cambiare quando si collega la chiavetta:
+  // si ricarica quando si apre il menu e quando cambia la selezione.
+  src.serialPort.addEventListener("pointerdown", loadSerialPorts);
+  src.serialPort.addEventListener("focus", loadSerialPorts);
+  src.serialPort.addEventListener("change", () => postConfig(true));
+
   src.cameraEnabled.addEventListener("change", () => {
     sources.camera.enabled = src.cameraEnabled.checked;
     renderSourceCards();
@@ -2332,6 +2382,7 @@
   updateGauge();
   renderSourceCards();
   loadMidiPorts();
+  loadSerialPorts();
   loadCameraDevices();
   fetch("/api/config")
     .then((response) => response.json())

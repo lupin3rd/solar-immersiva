@@ -18,7 +18,7 @@ from . import __version__
 from .camera import CameraCapture, list_devices
 from .config import ConfigError, ConfigStore
 from .output import MidiSender, OutputRouter
-from .reader import Reader
+from .reader import Reader, list_serial_ports
 from .sources import SourceHub
 
 log = logging.getLogger(__name__)
@@ -90,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(
                 {"devices": list_devices(), "backend": self.camera.snapshot()["backend"]}
             )
+        elif path == "/api/serial/ports":
+            self._send_json({"ports": list_serial_ports()})
         elif path == "/api/config":
             self._send_json(self.store.to_dict())
         elif path == "/api/midi/ports":

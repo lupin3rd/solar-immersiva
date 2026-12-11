@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 import time
 import unittest
 from unittest import mock
 
+import ex540.camera as camera_module
 from ex540.camera import (
     STATE_LIVE,
     STATE_OFF,
@@ -356,6 +358,93 @@ class BackendFallbackTest(unittest.TestCase):
              mock.patch("ex540.camera.FfmpegSession.available", return_value=False):
             with self.assertRaises(VideoError):
                 open_session(source)
+
+
+class FakeWindowsCapture:
+    def __init__(self, target, working) -> None:
+        self.target = target
+        self.working = working
+
+    def isOpened(self) -> bool:  # noqa: N802 - nome OpenCV
+        return self.target in self.working
+
+    def release(self) -> None:
+        pass
+
+    def set(self, prop, value) -> bool:
+        return True
+
+
+class FakeWindowsCv2:
+    CAP_PROP_FRAME_WIDTH = 3
+    CAP_PROP_FRAME_HEIGHT = 4
+    CAP_PROP_FPS = 5
+    CAP_PROP_BUFFERSIZE = 38
+    CAP_PROP_BRIGHTNESS = 10
+    CAP_PROP_CONTRAST = 11
+    CAP_PROP_GAIN = 14
+    CAP_PROP_EXPOSURE = 15
+    CAP_PROP_AUTO_EXPOSURE = 21
+
+    def __init__(self, working) -> None:
+        self.working = working
+        self.requests: list = []
+
+    def VideoCapture(self, target):  # noqa: N802 - nome OpenCV
+        self.requests.append(target)
+        return FakeWindowsCapture(target, self.working)
+
+
+class WindowsCameraTest(unittest.TestCase):
+    """Su Windows le webcam non sono file: si provano gli indici OpenCV."""
+
+    def setUp(self) -> None:
+        camera_module._windows_camera_cache = None
+        self.addCleanup(setattr, camera_module, "_windows_camera_cache", None)
+
+    def test_list_devices_probes_indices(self) -> None:
+        fake = FakeWindowsCv2(working={1})
+        with mock.patch("ex540.camera.sys.platform", "win32"), \
+             mock.patch.dict(sys.modules, {"cv2": fake}):
+            devices = camera_module.list_devices()
+
+        self.assertEqual([device["id"] for device in devices], ["1"])
+        self.assertEqual(fake.requests, [0, 1, 2, 3])
+
+    def test_open_probes_until_a_camera_answers(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.device = ""
+        fake = FakeWindowsCv2(working={2})
+        with mock.patch("ex540.camera.sys.platform", "win32"), \
+             mock.patch.dict(sys.modules, {"cv2": fake}):
+            session = OpenCvSession(source).open()
+
+        self.assertEqual(fake.requests, [0, 1, 2])
+        self.assertEqual(session._capture.target, 2)
+
+    def test_linux_device_path_is_ignored_on_windows(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.device = "/dev/video7"
+        fake = FakeWindowsCv2(working={1})
+        with mock.patch("ex540.camera.sys.platform", "win32"), \
+             mock.patch.dict(sys.modules, {"cv2": fake}):
+            OpenCvSession(source).open()
+
+        self.assertEqual(fake.requests, [0, 1])
+
+    def test_explicit_index_is_used(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.device = "3"
+        fake = FakeWindowsCv2(working={3})
+        with mock.patch("ex540.camera.sys.platform", "win32"), \
+             mock.patch.dict(sys.modules, {"cv2": fake}):
+            session = OpenCvSession(source).open()
+
+        self.assertEqual(fake.requests, [3])
+        self.assertEqual(session._capture.target, 3)
 
 
 if __name__ == "__main__":

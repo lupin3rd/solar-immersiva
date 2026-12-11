@@ -39,6 +39,9 @@ class FakeReader:
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
 
+    def set_port(self, port: str | None) -> None:
+        self.port = port
+
     def start(self) -> None:
         pass
 

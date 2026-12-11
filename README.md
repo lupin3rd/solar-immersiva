@@ -190,6 +190,10 @@ Ogni lettura pubblicata porta `used` (se è entrata in uscita), `role`
 (`fast`/`reference`), `confirmed` e, quando attiva, `scale` (la correzione
 decimale).
 
+Nella dashboard, scheda *Seriale RF* puoi forzare la porta (vuoto =
+autodetect CP210x): utile se il ricevitore non viene riconosciuto o se sul
+PC ci sono più porte seriali.
+
 Nella dashboard, scheda *Telecamera*:
 
 - interruttore per accendere/spegnere la sorgente (si applica subito, senza
@@ -197,7 +201,8 @@ Nella dashboard, scheda *Telecamera*:
 - anteprima dal vivo con in sovrimpressione il rettangolo della regione
   (trascinabile: spostalo sulle cifre) e i riquadri delle cifre riconosciute;
 - valore letto, affidabilità in percentuale e motivo dello scarto;
-- impostazioni: dispositivo, risoluzione, fotogrammi/s, unità mostrata,
+- impostazioni: dispositivo (su Windows gli indici 0, 1, 2... delle webcam,
+  elencati automaticamente), risoluzione, fotogrammi/s, unità mostrata,
   affidabilità minima, polarità, soglia, luminosità, contrasto, gamma,
   auto-livelli, controlli hardware (luminosità, contrasto, guadagno,
   esposizione) e "scarta se manca il punto decimale".
@@ -473,7 +478,7 @@ WantedBy=multi-user.target
     "fuse": true,
     "match_tolerance": 0.5,
     "auto_scale": true,
-    "serial": {"enabled": true},
+    "serial": {"enabled": true, "port": ""},
     "camera": {
       "enabled": false,
       "backend": "auto",
@@ -512,6 +517,7 @@ WantedBy=multi-user.target
 | `sources.match_tolerance` | scarto massimo fra veloce e riferimento (frazione, 0.5 = 50%) |
 | `sources.auto_scale` | corregge da sola un punto decimale perso dalla telecamera |
 | `serial.enabled` | accende/spegne la lettura dal ricevitore RF |
+| `serial.port` | porta esplicita (`COM5`, `/dev/ttyUSB0`); vuota = autodetect CP210x |
 | `camera.enabled` | accende/spegne la telecamera |
 | `camera.backend` | `auto`, `opencv` o `ffmpeg` |
 | `camera.roi` | regione delle cifre, in frazioni del fotogramma (0..1) |

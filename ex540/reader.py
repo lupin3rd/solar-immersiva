@@ -68,6 +68,22 @@ def find_port(explicit: str | None = None) -> str | None:
     return None
 
 
+def list_serial_ports() -> list[dict]:
+    """Porte seriali visibili, con descrizione e VID/PID quando disponibili."""
+    ports: list[dict] = []
+    for port in sorted(list_ports.comports(), key=lambda item: item.device):
+        ports.append(
+            {
+                "device": port.device,
+                "description": port.description or "",
+                "vid": f"{port.vid:04x}" if port.vid is not None else "",
+                "pid": f"{port.pid:04x}" if port.pid is not None else "",
+                "cp210x": port.vid == USB_VID and port.pid == USB_PID,
+            }
+        )
+    return ports
+
+
 class Reader:
     """Apre la porta, decodifica i frame e li distribuisce ai sottoscrittori."""
 
@@ -135,6 +151,14 @@ class Reader:
             self._set_state(STATE_OFF)
         self._wake.set()
 
+    def set_port(self, port: str | None) -> None:
+        """Cambia la porta a caldo; vuota/``None`` torna all'autodetect."""
+        wanted = (port or "").strip() or None
+        if wanted == self._port:
+            return
+        self._port = wanted
+        self._wake.set()
+
     def _wait(self, seconds: float) -> None:
         self._wake.wait(seconds)
         self._wake.clear()
@@ -196,6 +220,9 @@ class Reader:
         live = False
 
         while not self._stop.is_set() and self._enabled:
+            if self._port is not None and self._port != port:
+                # La porta e' cambiata dalla GUI: si chiude e si riapre.
+                return
             try:
                 chunk = connection.read(256)
             except (serial.SerialException, OSError) as exc:

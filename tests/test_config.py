@@ -120,6 +120,21 @@ class TestSources(unittest.TestCase):
                 with self.assertRaises(ConfigError):
                     AppConfig.from_dict(full_config(sources={"camera": payload}))
 
+    def test_serial_port_can_be_selected(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(sources={"serial": {"enabled": True, "port": "COM5"}})
+        )
+        self.assertEqual(config.sources.serial.port, "COM5")
+        self.assertEqual(config.sources.serial.to_dict()["port"], "COM5")
+        roundtrip = AppConfig.from_dict(config.to_dict())
+        self.assertEqual(roundtrip.sources.serial.port, "COM5")
+
+    def test_serial_port_is_validated(self) -> None:
+        with self.assertRaises(ConfigError):
+            AppConfig.from_dict(
+                full_config(sources={"serial": {"port": "x" * 80}})
+            )
+
     def test_camera_dot_check_can_be_disabled(self) -> None:
         config = AppConfig.from_dict(
             full_config(sources={"camera": {"require_dot": False}})

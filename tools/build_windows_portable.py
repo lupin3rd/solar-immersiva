@@ -91,6 +91,10 @@ IL MULTIMETRO
   da solo; se la porta non compare, scaricalo da:
   https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers
 
+  Nella scheda "Seriale RF" scegli la porta: "automatica (CP210x)" di solito
+  basta; se compare piu' di un COM, scegli quello del convertitore (lo dice
+  la descrizione "CP2102").
+
 ACCESSO DALLA RETE
   All'avvio il server stampa gli indirizzi raggiungibili, ad esempio
     http://192.168.1.50:8000/
@@ -110,6 +114,8 @@ TELECAMERA (solo con la versione costruita con --with-camera)
   - Il valore letto compare accanto all'anteprima, con l'affidabilita'
   - Se le cifre vengono lette male, regola "polarita'", "affidabilita'
     minima" e, se serve, la soglia nelle impostazioni della telecamera
+  - Se la webcam non compare, controlla in Windows:
+    Impostazioni > Privacy e sicurezza > Fotocamera > app desktop consentite
 
 INVIO OSC / MIDI
   Il pannello in basso invia il valore normalizzato 0.0 - 1.0.

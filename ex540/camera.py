@@ -65,7 +65,10 @@ def default_device() -> str:
 
 
 def list_devices() -> list[dict]:
-    """Webcam visibili, quando il sistema le espone come file di dispositivo."""
+    """Webcam visibili: file di dispositivo su Linux, indici su Windows."""
+    if sys.platform == "win32":
+        return _windows_cameras()
+
     devices: list[dict] = []
     for path in sorted(glob.glob("/dev/video*")):
         name = ""
@@ -76,6 +79,38 @@ def list_devices() -> list[dict]:
         except OSError:
             pass
         devices.append({"id": path, "name": name})
+    return devices
+
+
+_windows_camera_cache: tuple[float, list[dict]] | None = None
+
+
+def _windows_cameras(limit: int = 4, ttl: float = 5.0) -> list[dict]:
+    """Webcam apribili su Windows, provando gli indici 0..limit-1.
+
+    Windows non espone le webcam come file e OpenCV non sa elencarle per nome:
+    si prova ad aprire ogni indice e si tengono quelli che rispondono. Il
+    risultato resta in cache per qualche secondo, perche' l'endpoint viene
+    chiamato quando si aprono le impostazioni della telecamera.
+    """
+    global _windows_camera_cache
+    now = time.monotonic()
+    if _windows_camera_cache is not None and now - _windows_camera_cache[0] < ttl:
+        return _windows_camera_cache[1]
+
+    devices: list[dict] = []
+    try:
+        import cv2
+    except Exception:
+        return []
+    for index in range(limit):
+        capture = cv2.VideoCapture(index)
+        try:
+            if capture.isOpened():
+                devices.append({"id": str(index), "name": f"webcam {index}"})
+        finally:
+            capture.release()
+    _windows_camera_cache = (now, devices)
     return devices
 
 
@@ -208,15 +243,24 @@ class OpenCvSession:
 
         source = self._source
         device = source.device or default_device()
+        if sys.platform == "win32" and device.startswith("/dev/"):
+            # Config copiato da Linux: non e' un nome DirectShow valido.
+            device = ""
         if not device:
-            target: int | str = 0
+            targets: list[int | str] = list(range(4)) if sys.platform == "win32" else [0]
         elif device.isdigit():
-            target = int(device)
+            targets = [int(device)]
         else:
-            target = device
+            targets = [device]
 
-        capture = cv2.VideoCapture(target)
-        if not capture.isOpened():
+        capture = None
+        for target in targets:
+            candidate = cv2.VideoCapture(target)
+            if candidate.isOpened():
+                capture = candidate
+                break
+            candidate.release()
+        if capture is None:
             raise VideoError(f"impossibile aprire la webcam '{device or 0}'")
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, source.width)
         capture.set(cv2.CAP_PROP_FRAME_HEIGHT, source.height)

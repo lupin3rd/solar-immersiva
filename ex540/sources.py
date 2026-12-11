@@ -113,6 +113,7 @@ class SourceHub:
         """Applica abilitazioni e impostazioni della telecamera a caldo."""
         sources = self._store.get().sources
         self._reader.set_enabled(sources.serial.enabled)
+        self._reader.set_port(sources.serial.port)
         # La telecamera rilegge da sola la configurazione: basta svegliarla.
         self._camera.apply_config()
         self._effective = self.effective()

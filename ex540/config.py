@@ -226,6 +226,8 @@ class SerialSource:
     """Sorgente seriale: il ricevitore RF in dotazione al multimetro."""
 
     enabled: bool = True
+    #: Porta esplicita (``COM5``, ``/dev/ttyUSB0``). Vuota = autodetect CP210x.
+    port: str = ""
 
     @classmethod
     def from_dict(cls, raw: Any) -> "SerialSource":
@@ -233,10 +235,16 @@ class SerialSource:
             return cls()
         if not isinstance(raw, dict):
             raise ConfigError("sources.serial: atteso un oggetto")
-        return cls(enabled=_as_bool(raw.get("enabled", cls.enabled), "sources.serial.enabled"))
+        port = _as_text(raw.get("port", cls.port), "sources.serial.port")
+        if len(port) > 64:
+            raise ConfigError("sources.serial.port: massimo 64 caratteri")
+        return cls(
+            enabled=_as_bool(raw.get("enabled", cls.enabled), "sources.serial.enabled"),
+            port=port,
+        )
 
     def to_dict(self) -> dict:
-        return {"enabled": self.enabled}
+        return {"enabled": self.enabled, "port": self.port}
 
 
 @dataclass

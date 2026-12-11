@@ -107,7 +107,10 @@ def main(argv: list[str] | None = None) -> int:
         store.get().sources.camera.device = args.camera
 
     router = OutputRouter(store=store)
-    reader = Reader(port=args.serial, stale_after=args.stale_after)
+    reader = Reader(
+        port=args.serial or store.get().sources.serial.port,
+        stale_after=args.stale_after,
+    )
     camera = CameraCapture(store=store)
 
     # Il bus SSE e' quello del reader: seriale, telecamera e invio pubblicano
