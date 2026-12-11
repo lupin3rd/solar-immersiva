@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import unittest
 from dataclasses import dataclass
+from unittest import mock
 
 from ex540.config import ConfigStore
 from ex540.sources import SourceHub
@@ -69,9 +70,11 @@ class FakeCamera:
 class FakeRouter:
     def __init__(self) -> None:
         self.values: list[float] = []
+        self.levels: list[float | None] = []
 
-    def submit(self, value: float) -> None:
+    def submit(self, value: float, level: float | None = None) -> None:
         self.values.append(value)
+        self.levels.append(level)
 
 
 def build(
@@ -213,6 +216,39 @@ class FallbackTest(unittest.TestCase):
         hub.on_serial(FakeReading(12.4))
         hub.on_camera(camera_reading(12.5))
         self.assertEqual(router.values, [12.5])
+
+
+class LevelRampTest(unittest.TestCase):
+    """Il livello normalizzato sale piano (fade-in) e scende subito."""
+
+    def test_first_reading_is_immediate(self) -> None:
+        hub, router, events, _, _ = build("camera", serial=False)
+        hub.on_camera(camera_reading(10.0))
+        self.assertAlmostEqual(last(events)["level"], 0.5, places=6)
+        self.assertAlmostEqual(router.levels[0], 0.5, places=6)
+
+    def test_a_jump_up_rises_gradually(self) -> None:
+        hub, router, events, _, _ = build("camera", serial=False)
+        hub.on_camera(camera_reading(2.0))  # livello 0.10
+        self.assertAlmostEqual(last(events)["level"], 0.1, places=6)
+
+        hub.on_camera(camera_reading(18.0))  # obiettivo 0.90, appena dopo
+        self.assertLess(last(events)["level"], 0.2)
+        # il valore misurato resta quello vero, senza rampa
+        self.assertAlmostEqual(last(events)["value"], 18.0, places=6)
+
+        with mock.patch("ex540.sources.LEVEL_RISE_SECONDS", 0.05):
+            time.sleep(0.06)
+            hub.on_camera(camera_reading(18.0))
+        self.assertAlmostEqual(last(events)["level"], 0.9, places=6)
+        self.assertAlmostEqual(router.levels[-1], 0.9, places=6)
+
+    def test_a_drop_is_immediate(self) -> None:
+        hub, _, events, _, _ = build("camera", serial=False)
+        hub.on_camera(camera_reading(18.0))
+        self.assertAlmostEqual(last(events)["level"], 0.9, places=6)
+        hub.on_camera(camera_reading(2.0))
+        self.assertAlmostEqual(last(events)["level"], 0.1, places=6)
 
 
 class AutoScaleTest(unittest.TestCase):

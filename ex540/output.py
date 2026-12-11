@@ -175,7 +175,7 @@ class OutputRouter:
     ) -> None:
         self._store = store
         self._on_event = on_event
-        self._queue: queue.Queue[float] = queue.Queue(maxsize=1)
+        self._queue: queue.Queue[tuple[float, float | None]] = queue.Queue(maxsize=1)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -223,10 +223,16 @@ class OutputRouter:
 
     # ------------------------------------------------------------------ invio
 
-    def submit(self, value: float) -> None:
-        """Chiamato dal thread di lettura: accoda l'ultimo valore e basta."""
+    def submit(self, value: float, level: float | None = None) -> None:
+        """Chiamato dal thread di lettura: accoda l'ultimo campione e basta.
+
+        ``level`` e' il valore gia' normalizzato su 0.0 - 1.0, quando chi
+        chiama lo ha gia' calcolato (per esempio ammorbidito): si evita di
+        rimappare due volte.
+        """
+        item = (value, level)
         try:
-            self._queue.put_nowait(value)
+            self._queue.put_nowait(item)
         except queue.Full:
             # Ci interessa solo l'ultimo campione: il vecchio si scarta.
             try:
@@ -234,28 +240,32 @@ class OutputRouter:
             except queue.Empty:
                 pass
             try:
-                self._queue.put_nowait(value)
+                self._queue.put_nowait(item)
             except queue.Full:
                 pass
 
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                value = self._queue.get(timeout=0.5)
+                value, level = self._queue.get(timeout=0.5)
             except queue.Empty:
                 continue
             try:
-                self._deliver(value)
+                self._deliver(value, level)
             except Exception:  # pragma: no cover - il thread non deve mai morire
                 log.exception("errore imprevisto nell'invio")
                 self._last_error = "errore interno nell'invio"
 
-    def _deliver(self, value: float) -> None:
+    def _deliver(self, value: float, level: float | None = None) -> None:
         output = self._store.get().output
         if output.mode == "off":
             return
 
-        normalized = self._store.limits().normalize(value)
+        normalized = (
+            min(1.0, max(0.0, level))
+            if level is not None
+            else self._store.limits().normalize(value)
+        )
         try:
             if output.mode == "osc":
                 self._osc.send(normalized)

@@ -235,6 +235,12 @@ Il pannello in basso inoltra il valore normalizzato a ogni nuovo campione.
 L'invio lo fa il server, perché un browser non può spedire datagrammi UDP né
 pilotare porte MIDI locali.
 
+La **salita** del livello è ammorbidita: quando il valore sale di colpo, il
+livello 0.0 – 1.0 lo raggiunge in circa 1,5 s (da 0 a 1), come un fade-in; le
+discese restano immediate. Valore misurato, grafico e riferimento restano
+istantanei: si ammorbidisce solo ciò che alimenta la lancetta e l'uscita, così
+un salto non fa lampeggiare il proiettore.
+
 | Modalità | Cosa viene inviato | Configurazione |
 |---|---|---|
 | **OSC** | un messaggio con un solo argomento `float32` | IP, porta UDP, indirizzo |

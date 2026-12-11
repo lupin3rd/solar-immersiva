@@ -1312,6 +1312,14 @@
     }
   }
 
+  /** Dopo un cambio di limiti il livello ammorbidito dal server non vale piu':
+      la lancetta riparte dal valore vero, non da una scala vecchia. */
+  function renormalizeLastReading() {
+    if (lastReading && Number.isFinite(lastReading.value) && isValidSpan()) {
+      lastReading = { ...lastReading, level: normalize(lastReading.value) };
+    }
+  }
+
   function updateGauge() {
     const spanOk = isValidSpan();
 
@@ -1355,7 +1363,9 @@
       return;
     }
 
-    const t = normalize(raw);
+    const t = Number.isFinite(lastReading.level)
+      ? Math.min(1, Math.max(0, lastReading.level))
+      : normalize(raw);
     const below = raw < gauge.limitMin;
     const above = raw > gauge.limitMax;
 
@@ -1393,6 +1403,9 @@
   function applyConfig(cfg, force = false) {
     if (!cfg) return;
 
+    const limitsChanged =
+      gauge.limitMin !== cfg.limits.min || gauge.limitMax !== cfg.limits.max;
+
     if (force || !isEditing()) {
       gauge.minInput.value = String(cfg.limits.min);
       gauge.maxInput.value = String(cfg.limits.max);
@@ -1406,6 +1419,7 @@
     }
     gauge.limitMin = cfg.limits.min;
     gauge.limitMax = cfg.limits.max;
+    if (limitsChanged) renormalizeLastReading();
     out.root.dataset.mode = cfg.output.mode;
     setOutState(cfg.output.mode);
 
@@ -2192,6 +2206,7 @@
   gauge.minInput.addEventListener("input", () => {
     gauge.limitMin = Number.parseFloat(gauge.minInput.value);
     gauge.limitMax = Number.parseFloat(gauge.maxInput.value);
+    renormalizeLastReading();
     updateGauge();
     clearTimeout(limitsTimer);
     limitsTimer = setTimeout(() => postConfig(false), LIMITS_DEBOUNCE);
@@ -2200,6 +2215,7 @@
   gauge.maxInput.addEventListener("input", () => {
     gauge.limitMin = Number.parseFloat(gauge.minInput.value);
     gauge.limitMax = Number.parseFloat(gauge.maxInput.value);
+    renormalizeLastReading();
     updateGauge();
     clearTimeout(limitsTimer);
     limitsTimer = setTimeout(() => postConfig(false), LIMITS_DEBOUNCE);

@@ -108,6 +108,22 @@ class TestOscDelivery(unittest.TestCase):
         payload, _ = listener.recvfrom(1024)
         self.assertEqual(struct.unpack(">f", payload[-4:])[0], 1.0)
 
+    def test_pre_normalized_level_is_sent_as_is(self) -> None:
+        """Il livello arriva gia' ammorbidito: non va rimappato una seconda volta."""
+        listener = self._listener()
+        port = listener.getsockname()[1]
+        store = store_with("osc", port=port)  # limiti 10..20
+
+        router = OutputRouter(store=store)
+        router.apply_config()
+        router.start()
+        self.addCleanup(router.stop)
+
+        router.submit(15.0, level=0.8)  # 15 varrebbe 0.5
+
+        payload, _ = listener.recvfrom(1024)
+        self.assertAlmostEqual(struct.unpack(">f", payload[-4:])[0], 0.8, places=5)
+
     def test_custom_address(self) -> None:
         listener = self._listener()
         port = listener.getsockname()[1]

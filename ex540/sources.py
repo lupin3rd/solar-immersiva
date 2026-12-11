@@ -51,6 +51,11 @@ SCALE_TOLERANCE = 0.02
 #: (serve al badge: "telecamera + seriale", "seriale", ...).
 USAGE_WINDOW = 2.0
 
+#: Secondi per portare il livello normalizzato da 0.0 a 1.0 quando sale: un
+#: salto verso l'alto si accende piano (fade-in) invece di far lampeggiare il
+#: proiettore. Le discese restano immediate, come il valore misurato.
+LEVEL_RISE_SECONDS = 1.5
+
 
 def _other(source: str) -> str:
     return "camera" if source == "serial" else "serial"
@@ -85,6 +90,10 @@ class SourceHub:
         self._candidate_shift = 0
         self._candidate_count = 0
         self._reference_unit: str | None = None
+
+        # Livello normalizzato pubblicato: sale piano, scende subito.
+        self._level: float | None = None
+        self._level_at = 0.0
 
         # La telecamera chiede qui se una lettura e' coerente col riferimento,
         # cosi' puo' pubblicarla subito senza aspettare la stabilizzazione.
@@ -161,12 +170,15 @@ class SourceHub:
         payload = self._apply_shift(payload, source == "camera")
 
         used = self._accept(source, payload, reference, reference_payload)
+        level = self._ramp(payload.get("value"), now) if used else None
         payload = {
             **payload,
             "role": "reference" if source == reference else "fast",
             "used": used,
             "scale": 10 ** self._shift if self._shift else 1,
         }
+        if level is not None:
+            payload["level"] = level
         if source != reference and reference_payload is not None:
             payload["delta"] = payload["value"] - reference_payload["value"] if (
                 payload.get("value") is not None
@@ -181,7 +193,7 @@ class SourceHub:
         self._publish(payload)
 
         if used and payload.get("value") is not None:
-            self._router.submit(payload["value"])
+            self._router.submit(payload["value"], level=level)
             self._driver = source
             self._used_at[source] = now
 
@@ -219,6 +231,26 @@ class SourceHub:
             )
             return False
         return True
+
+    # ------------------------------------------------------------ livello
+
+    def _ramp(self, value: Any, now: float) -> float:
+        """Livello normalizzato da pubblicare: sale piano, scende subito.
+
+        Il valore misurato resta quello vero; qui si ammorbidisce solo la
+        salita del livello 0.0 - 1.0 che alimenta lancetta e uscita OSC/MIDI.
+        """
+        target = self._store.limits().normalize(float(value))
+        with self._lock:
+            previous = self._level
+            if previous is None or target <= previous:
+                level = target
+            else:
+                elapsed = max(0.0, now - self._level_at)
+                level = min(target, previous + elapsed / LEVEL_RISE_SECONDS)
+            self._level = level
+            self._level_at = now
+        return level
 
     @staticmethod
     def _reference_disagrees(value: float, reference: dict, tolerance: float) -> bool:
