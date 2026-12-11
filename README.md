@@ -1,10 +1,18 @@
-# ex540 — dashboard live per multimetro wireless
+# Solar IMMERSIVA — ex540: dashboard live per multimetro wireless
 
-Legge il multimetro **Extech EX540 / EX542** ("Wireless TRMS Multimeter/Datalogger",
-rimarchiato anche OMEGA HHM-EX540 e Digitech QM1575) attraverso la chiavetta
-USB in dotazione, mostra la misura in una pagina web raggiungibile da qualunque
-dispositivo della rete locale e può inoltrare il valore normalizzato in **OSC**
-o **MIDI**.
+Questo piccolo progetto è stato realizzato durante il **laboratorio
+IMMERSIVA**. Nasce come ponte fra una misura elettrica reale e
+un'installazione audiovisiva immersiva: il programma legge un multimetro
+**Extech EX540 / EX542** ("Wireless TRMS Multimeter/Datalogger", rimarchiato
+anche OMEGA HHM-EX540 e Digitech QM1575) attraverso la chiavetta USB in
+dotazione, mostra la misura in una pagina web raggiungibile da qualunque
+dispositivo della rete locale e inoltra il valore normalizzato in **OSC** o
+**MIDI** verso un software di resa (Max/MSP, TouchDesigner, Pure Data, un
+sintetizzatore...). Così una grandezza fisica — tensione, corrente, potenza —
+può pilotare suono, luce o immagini in tempo reale.
+
+Il codice è pubblico su GitHub, dove si svolge la collaborazione:
+<https://github.com/lupin3rd/solar-immersiva>.
 
 Si può leggere la misura in **due modi indipendenti**, entrambi accendibili e
 spegnibili dalla dashboard:
@@ -56,6 +64,13 @@ python3 -m venv .venv
 .venv/bin/pip install python-rtmidi    # opzionale, solo per MIDI
 
 .venv/bin/python -m ex540
+```
+
+Oppure, per preparare il venv e rilevare automaticamente webcam e porta
+seriale:
+
+```bash
+./run.sh
 ```
 
 ```
@@ -547,7 +562,41 @@ destinazione OSC/MIDI. La misura è di sola lettura, ma l'API di configurazione
 no: su una rete non fidata va messa dietro un reverse proxy con
 autenticazione, oppure si ascolta solo su `127.0.0.1`.
 
+## Collaborare
+
+Il progetto è pubblico su GitHub: <https://github.com/lupin3rd/solar-immersiva>.
+Chi partecipa allo sviluppo lavora su quel repository, così le modifiche sono
+visibili a tutti e ogni proposta può essere discussa prima di entrare in
+`main`.
+
+```bash
+git clone https://github.com/lupin3rd/solar-immersiva.git
+cd solar-immersiva
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+python3 -m unittest discover -s tests -v
+```
+
+Flusso di lavoro:
+
+1. crea un ramo per la modifica (`feat/...`, `fix/...`, `docs/...`);
+2. mantieni i commit piccoli e con messaggi in italiano secondo
+   [Conventional Commits](https://www.conventionalcommits.org/it/) — gli
+   stessi usati nella cronologia (`feat(camera): ...`, `fix(output): ...`);
+3. aggiungi o aggiorna i test per il codice toccato;
+4. apri una pull request verso `main` spiegando cosa cambia e come provarlo;
+5. attendi la revisione: nessuna modifica va in `main` senza un secondo paio
+   d'occhi.
+
+La suite di test non richiede hardware: usa frame reali registrati dal
+ricevitore e display a sette segmenti sintetici. Se il tuo contributo tocca
+l'hardware, indica nella pull request modello di multimetro, sistema operativo
+e webcam usati.
+
+Il codice è distribuito con licenza **GPLv3** (vedi `LICENSE`).
+
 ## Crediti
 
-Il protocollo è documentato dal progetto `ex540` su SourceForge (`ex540-1.1.c`)
-e dal manuale Extech EX542 v1.5, sezione *PC Wireless Communication*.
+Il progetto è nato durante il **laboratorio IMMERSIVA**. Il protocollo è
+documentato dal progetto `ex540` su SourceForge (`ex540-1.1.c`) e dal manuale
+Extech EX542 v1.5, sezione *PC Wireless Communication*.
