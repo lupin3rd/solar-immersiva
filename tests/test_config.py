@@ -73,6 +73,123 @@ class TestParsing(unittest.TestCase):
                     AppConfig.from_dict(payload)
 
 
+class TestSources(unittest.TestCase):
+    def test_defaults_without_sources(self) -> None:
+        config = AppConfig.from_dict(full_config())
+
+        self.assertEqual(config.sources.active, "serial")
+        self.assertTrue(config.sources.serial.enabled)
+        self.assertFalse(config.sources.camera.enabled)
+        self.assertAlmostEqual(config.sources.camera.min_confidence, 0.55)
+
+    def test_full_camera_block(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(
+                sources={
+                    "active": "camera",
+                    "serial": {"enabled": False},
+                    "camera": {
+                        "enabled": True,
+                        "backend": "ffmpeg",
+                        "device": "/dev/video2",
+                        "width": 1280,
+                        "height": 720,
+                        "fps": 8,
+                        "roi": {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.3},
+                        "threshold": 120,
+                        "invert": "light",
+                        "min_confidence": 0.7,
+                        "unit": "mA DC",
+                    },
+                }
+            )
+        )
+
+        camera = config.sources.camera
+        self.assertEqual(config.sources.active, "camera")
+        self.assertFalse(config.sources.serial.enabled)
+        self.assertTrue(camera.enabled)
+        self.assertEqual(camera.backend, "ffmpeg")
+        self.assertEqual(camera.device, "/dev/video2")
+        self.assertEqual((camera.width, camera.height), (1280, 720))
+        self.assertAlmostEqual(camera.fps, 8.0)
+        self.assertEqual(camera.roi.as_tuple(), (0.1, 0.2, 0.5, 0.3))
+        self.assertEqual(camera.threshold, 120)
+        self.assertEqual(camera.invert, "light")
+        self.assertEqual(camera.unit, "mA DC")
+
+    def test_enabled_accepts_strings(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(sources={"serial": {"enabled": "false"}, "camera": {"enabled": "true"}})
+        )
+        self.assertFalse(config.sources.serial.enabled)
+        self.assertTrue(config.sources.camera.enabled)
+
+    def test_documented_failures(self) -> None:
+        cases = {
+            "sorgente attiva ignota": full_config(sources={"active": "radio"}),
+            "roi fuori frame": full_config(
+                sources={"camera": {"roi": {"x": 0.8, "y": 0.1, "w": 0.4, "h": 0.2}}}
+            ),
+            "roi negativa": full_config(
+                sources={"camera": {"roi": {"x": -0.1, "y": 0.1, "w": 0.2, "h": 0.2}}}
+            ),
+            "backend ignoto": full_config(sources={"camera": {"backend": "v4l2"}}),
+            "polarita ignota": full_config(sources={"camera": {"invert": "boh"}}),
+            "fps fuori range": full_config(sources={"camera": {"fps": 60}}),
+            "risoluzione fuori range": full_config(sources={"camera": {"width": 4000}}),
+            "affidabilita fuori range": full_config(
+                sources={"camera": {"min_confidence": 2}}
+            ),
+            "soglia fuori range": full_config(sources={"camera": {"threshold": 300}}),
+            "enabled non booleano": full_config(sources={"camera": {"enabled": "forse"}}),
+            "unita troppo lunga": full_config(
+                sources={"camera": {"unit": "unita' di misura troppo lunga"}}
+            ),
+        }
+        for label, payload in cases.items():
+            with self.subTest(label):
+                with self.assertRaises(ConfigError):
+                    AppConfig.from_dict(payload)
+
+    def test_fusion_defaults(self) -> None:
+        config = AppConfig.from_dict({})
+        self.assertTrue(config.sources.fuse)
+        self.assertAlmostEqual(config.sources.match_tolerance, 0.5)
+        self.assertTrue(config.sources.auto_scale)
+
+    def test_fusion_fields(self) -> None:
+        config = AppConfig.from_dict(
+            full_config(
+                sources={"fuse": False, "match_tolerance": 0.2, "auto_scale": False}
+            )
+        )
+        self.assertFalse(config.sources.fuse)
+        self.assertAlmostEqual(config.sources.match_tolerance, 0.2)
+        self.assertFalse(config.sources.auto_scale)
+
+    def test_tolerance_out_of_range(self) -> None:
+        with self.assertRaises(ConfigError):
+            AppConfig.from_dict(full_config(sources={"match_tolerance": 9}))
+
+    def test_round_trip_keeps_camera_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            store = ConfigStore(path)
+            store.apply(
+                full_config(
+                    sources={
+                        "active": "camera",
+                        "camera": {"enabled": True, "roi": {"x": 0.05, "y": 0.1, "w": 0.4, "h": 0.2}},
+                    }
+                )
+            )
+            reloaded = ConfigStore(path).get()
+            self.assertEqual(reloaded.sources.active, "camera")
+            self.assertTrue(reloaded.sources.camera.enabled)
+            self.assertAlmostEqual(reloaded.sources.camera.roi.y, 0.1)
+
+
 class TestNormalize(unittest.TestCase):
     def test_maps_limits_to_unit_interval(self) -> None:
         limits = Limits(min=10, max=20)

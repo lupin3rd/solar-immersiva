@@ -14,9 +14,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__
+from .camera import CameraCapture, list_devices
 from .config import ConfigError, ConfigStore
 from .output import MidiSender, OutputRouter
 from .reader import Reader
+from .sources import SourceHub
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +48,14 @@ class Handler(BaseHTTPRequestHandler):
     def router(self) -> OutputRouter:
         return self.server.router  # type: ignore[attr-defined]
 
+    @property
+    def camera(self) -> CameraCapture:
+        return self.server.camera  # type: ignore[attr-defined]
+
+    @property
+    def hub(self) -> SourceHub:
+        return self.server.hub  # type: ignore[attr-defined]
+
     # ------------------------------------------------------------------ rotte
 
     def do_GET(self) -> None:  # noqa: N802 - nome imposto da http.server
@@ -61,7 +71,14 @@ class Handler(BaseHTTPRequestHandler):
                     **self.reader.snapshot(),
                     "config": self.store.to_dict(),
                     "output": self.router.status(),
+                    "sources": self.hub.snapshot(),
                 }
+            )
+        elif path == "/api/camera/frame":
+            self._send_frame()
+        elif path == "/api/camera/devices":
+            self._send_json(
+                {"devices": list_devices(), "backend": self.camera.snapshot()["backend"]}
             )
         elif path == "/api/config":
             self._send_json(self.store.to_dict())
@@ -113,11 +130,17 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         warning = self.router.apply_config()
+        # Abilitazioni e parametri video si applicano subito, senza riavvio.
+        self.hub.apply_config()
         log.info(
-            "configurazione aggiornata: limiti %.4g..%.4g, uscita %s",
+            "configurazione aggiornata: limiti %.4g..%.4g, uscita %s, "
+            "sorgenti seriale=%s telecamera=%s attiva=%s",
             config.limits.min,
             config.limits.max,
             config.output.mode,
+            "on" if config.sources.serial.enabled else "off",
+            "on" if config.sources.camera.enabled else "off",
+            config.sources.active,
         )
 
         # Gli altri client collegati devono vedere i nuovi limiti.
@@ -127,13 +150,42 @@ class Handler(BaseHTTPRequestHandler):
 
     # --------------------------------------------------------------- risposte
 
-    def _send_body(self, status: int, content_type: str, body: bytes) -> None:
+    def _send_body(
+        self,
+        status: int,
+        content_type: str,
+        body: bytes,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_frame(self) -> None:
+        """Fotogramma grigio grezzo: il browser lo dipinge in un canvas.
+
+        Nessun codec da installare lato server: una JPEG richiederebbe una
+        libreria, un PNG costerebbe piu' CPU di quanto serve a un'anteprima.
+        """
+        frame = self.camera.latest_frame()
+        if frame is None:
+            self._send_error(404, "nessun fotogramma disponibile")
+            return
+        self._send_body(
+            200,
+            "application/octet-stream",
+            frame.gray,
+            {
+                "X-Frame-Width": str(frame.width),
+                "X-Frame-Height": str(frame.height),
+                "X-Frame-Seq": str(self.camera.frames),
+            },
+        )
 
     def _send_json(self, payload: dict, status: int = 200) -> None:
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -154,11 +206,12 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------- SSE
 
     def _enrich(self, event: dict) -> dict:
-        if event.get("type") == "status":
+        if event.get("type") in ("status", "camera", "sources"):
             return {
                 **event,
                 "config": self.store.to_dict(),
                 "output": self.router.status(),
+                "sources": self.hub.snapshot(),
             }
         return event
 
@@ -178,6 +231,7 @@ class Handler(BaseHTTPRequestHandler):
             self._emit(
                 self._enrich({"type": "status", **self.reader.snapshot()})
             )
+            self._emit(self._enrich({"type": "camera", **self.camera.snapshot()}))
             while True:
                 try:
                     event = channel.get(timeout=KEEPALIVE_SECONDS)
@@ -215,14 +269,24 @@ class DashboardServer(ThreadingHTTPServer):
         reader: Reader,
         store: ConfigStore,
         router: OutputRouter,
+        camera: CameraCapture,
+        hub: SourceHub,
     ) -> None:
         super().__init__(address, Handler)
         self.reader = reader
         self.store = store
         self.router = router
+        self.camera = camera
+        self.hub = hub
 
 
 def create_server(
-    host: str, port: int, reader: Reader, store: ConfigStore, router: OutputRouter
+    host: str,
+    port: int,
+    reader: Reader,
+    store: ConfigStore,
+    router: OutputRouter,
+    camera: CameraCapture,
+    hub: SourceHub,
 ) -> DashboardServer:
-    return DashboardServer((host, port), reader, store, router)
+    return DashboardServer((host, port), reader, store, router, camera, hub)

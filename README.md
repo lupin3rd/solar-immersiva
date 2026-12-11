@@ -6,6 +6,20 @@ USB in dotazione, mostra la misura in una pagina web raggiungibile da qualunque
 dispositivo della rete locale e può inoltrare il valore normalizzato in **OSC**
 o **MIDI**.
 
+Si può leggere la misura in **due modi indipendenti**, entrambi accendibili e
+spegnibili dalla dashboard:
+
+1. **seriale RF** — la chiavetta USB in dotazione, un campione al secondo;
+2. **telecamera** — una webcam USB puntata sul display, letta con un
+   riconoscimento a 7 segmenti scritto in Python puro.
+
+Si possono tenere accese entrambe, confrontarle e scegliere quale alimenta la
+lancetta e l'uscita OSC/MIDI. Con la **fusione** attiva le due letture si
+aiutano: la sorgente scelta (di norma la telecamera, ~10 letture/s) riempie gli
+intervalli, l'altra (la seriale RF, 1 campione/s) fa da **riferimento** e vale
+sempre. Se la sorgente veloce smette di dare letture il valore continua con il
+riferimento: la misura non si interrompe.
+
 Sola lettura sul multimetro: nessun log, nessun comando verso lo strumento.
 
 ## Requisiti
@@ -14,6 +28,8 @@ Sola lettura sul multimetro: nessun log, nessun comando verso lo strumento.
 - Python 3.10+
 - `pyserial`
 - `python-rtmidi` — **opzionale**, serve solo per la modalità MIDI
+- `ffmpeg` **oppure** `opencv-python-headless` — **opzionale**, serve solo per
+  la sorgente telecamera (con `ffmpeg` già installato non serve altro)
 - Il multimetro acceso e messo in modalità trasmissione RF:
   **tenere premuto `BACKLIGHT` per ~2 s** finché non compare l'icona **RF**.
   Il LED sul ricevitore lampeggia quando il collegamento è stabilito.
@@ -49,6 +65,7 @@ python3 -m venv .venv
 | `--host` | `0.0.0.0` | interfaccia di ascolto |
 | `--port` | `8000` | porta HTTP |
 | `--serial` | autodetect | porta del ricevitore (`/dev/ttyUSB0`, su Windows `COM5`) |
+| `--camera` | da config | webcam puntata sul display (`/dev/video0`, su Windows il nome DirectShow) |
 | `--config` | `ex540-config.json` | file di configurazione |
 | `--stale-after` | `2.5` | secondi senza frame prima di tornare in "attesa" |
 | `--log-level` | `info` | `debug` mostra anche i frame scartati |
@@ -61,9 +78,11 @@ ricevitore è l'unico CP2102 collegato non serve passare `--serial`.
 | Percorso | Uso |
 |---|---|
 | `/` | dashboard |
-| `/events` | stream SSE: eventi `reading`, `status`, `config`, `output` |
-| `/api/state` | istantanea JSON (misura + configurazione + stato uscita) |
+| `/events` | stream SSE: eventi `reading`, `status`, `camera`, `sources`, `config`, `output` |
+| `/api/state` | istantanea JSON (misure, configurazione, stato uscita e sorgenti) |
 | `/api/config` | `GET` legge, `POST` applica la configurazione |
+| `/api/camera/frame` | ultimo fotogramma in scala di grigi (anteprima della dashboard) |
+| `/api/camera/devices` | webcam visibili (`/dev/video*` su Linux) |
 | `/api/midi/ports` | porte MIDI disponibili |
 | `/health` | liveness check |
 
@@ -72,6 +91,64 @@ curl -N http://127.0.0.1:8000/events
 # event: reading
 # data: {"type":"reading","ts":1796558244.66,"value":15.62,"unit":"V DC", ...}
 ```
+
+## Sorgente telecamera
+
+La seconda sorgente legge lo stesso valore che il multimetro mostra a display.
+La pipeline (`ex540/vision.py`, Python puro, nessuna dipendenza) è:
+
+1. ritaglio della **regione di interesse** scelta dall'utente;
+2. soglia di Otsu con polarità automatica (display normale o retroilluminato);
+3. proiezione delle colonne → separazione delle cifre; il punto decimale, che
+   spesso tocca la cifra, viene staccato e attribuito;
+4. lettura dei sette segmenti di ogni cifra e ricostruzione del numero;
+5. **stabilizzazione**: un valore nuovo viene pubblicato solo dopo due
+   fotogrammi identici, così un singolo fotogramma mosso non fa saltare la
+   lancetta.
+
+### Due letture che si aiutano
+
+La telecamera è **reattiva** (vede subito il cambio sul display), la seriale è
+**esatta** ma campiona una volta al secondo. La fusione le combina:
+
+- ogni campione del riferimento entra **sempre** nel flusso di uscita, quindi il
+  valore viene riallineato almeno una volta al secondo;
+- fra un campione e l'altro passano le letture della sorgente veloce, accettate
+  solo se non stridono con il riferimento (scarto massimo configurabile, 50% di
+  default: è una soglia anti-abbaglio, non di precisione);
+- sotto la misura principale c'è **sempre** il valore del riferimento, con lo
+  scarto `Δ` e l'età del dato;
+- se la telecamera perde il **punto decimale** (la lettura è 10 o 100 volte
+  sbagliata) e il riferimento lo dimostra per due letture di fila, la
+  correzione viene appresa e applicata (`×10` visibile nella scheda), e tolta
+  quando non serve più;
+- il badge del pannello in alto dice chi sta dando il valore: **telecamera +
+  seriale** (fusione), **telecamera**, **seriale**, oppure **seriale (riserva)**
+  quando la veloce tace e la misura continua con il riferimento.
+
+Ogni lettura pubblicata porta `used` (se è entrata in uscita), `role`
+(`fast`/`reference`), `confirmed` e, quando attiva, `scale` (la correzione
+decimale).
+
+Nella dashboard, scheda *Telecamera*:
+
+- interruttore per accendere/spegnere la sorgente (si applica subito, senza
+  riavviare);
+- anteprima dal vivo con in sovrimpressione il rettangolo della regione
+  (trascinabile: spostalo sulle cifre) e i riquadri delle cifre riconosciute;
+- valore letto, affidabilità in percentuale e motivo dello scarto;
+- impostazioni: dispositivo, risoluzione, fotogrammi/s, unità mostrata,
+  affidabilità minima, polarità e soglia.
+
+Acquisizione (`ex540/camera.py`) con due backend, scelti a runtime:
+
+| Backend | Quando | Note |
+|---|---|---|
+| `opencv` | se `cv2` è installato | Linux e Windows |
+| `ffmpeg` | altrimenti | serve il binario `ffmpeg` nel `PATH` |
+
+Il fotogramma viene servito al browser in scala di grigi grezza e disegnato in
+un `<canvas>`: nessun codec, nessuna libreria di immagini sul server.
 
 ## Pannello potenza normalizzata
 
@@ -175,20 +252,28 @@ valore = 13.879 V DC
 ex540/
   protocol.py   tabella impostazioni, LRC, decoder, riassemblatore di frame
   reader.py     porta seriale, thread di lettura, riconnessione, broadcast
+  vision.py     riconoscimento del display a 7 segmenti (Python puro)
+  camera.py     acquisizione webcam (opencv o ffmpeg), stabilizzazione letture
+  sources.py    fusione delle due sorgenti: chi alimenta lancetta e uscita
   config.py     configurazione validata e persistita su JSON
   output.py     invio OSC (UDP) e MIDI, in un thread dedicato
   server.py     HTTP + SSE + API di configurazione (solo libreria standard)
   __main__.py   CLI
 static/
-  index.html    dashboard a tre pannelli, nessuna dipendenza, nessun build step
+  index.html    dashboard a quattro pannelli, nessuna dipendenza, nessun build step
 tests/
-  test_protocol.py  test_config.py  test_output.py
+  test_protocol.py  test_vision.py  test_camera.py  test_sources.py
+  test_config.py  test_output.py
+  vision_fixtures.py   display a 7 segmenti sintetici per i test
 tools/
   build_windows_portable.py
 ```
 
-`protocol.py` non tocca l'hardware, `reader.py` non conosce l'HTTP e
-`output.py` non conosce la seriale: si possono testare separatamente.
+`protocol.py` e `vision.py` non toccano l'hardware, `reader.py` e `camera.py`
+non conoscono l'HTTP, `output.py` non conosce nessuna delle due sorgenti: si
+possono testare separatamente. Il riconoscimento è verificato su display
+sintetici (rumore, sfocatura, display retroilluminato, macchie piene da
+rifiutare), quindi i test girano anche senza webcam.
 
 ## Test
 
@@ -196,9 +281,10 @@ tools/
 python3 -m unittest discover -s tests -v
 ```
 
-36 test. Quelli sul protocollo usano frame realmente catturati dal ricevitore.
-Quelli sull'invio verificano la codifica OSC byte per byte e la consegna reale
-di un datagramma su un socket UDP locale.
+84 test. Quelli sul protocollo usano frame realmente catturati dal ricevitore,
+quelli sul riconoscimento usano display a 7 segmenti disegnati al volo e
+sporcati con rumore e sfocatura, quelli sull'invio verificano la codifica OSC
+byte per byte e la consegna reale di un datagramma su un socket UDP locale.
 
 ## Versione portable per Windows
 
@@ -206,10 +292,11 @@ Non serve installare Python né avere permessi di amministratore.
 
 ```bash
 python3 tools/build_windows_portable.py
+python3 tools/build_windows_portable.py --with-camera   # + opencv, ~90 MB
 ```
 
-Produce `dist/ex540-portable-win64.zip` (~11 MB) contenente Python 3.12
-embedded, `pyserial`, `python-rtmidi` e il programma:
+Produce `dist/ex540-portable-win64.zip` (~11 MB, ~100 MB con `--with-camera`)
+contenente Python 3.12 embedded, `pyserial`, `python-rtmidi` e il programma:
 
 ```
 ex540-portable-win64/
@@ -217,13 +304,15 @@ ex540-portable-win64/
   LEGGIMI.txt
   ex540/  static/
   libs/              pyserial + python-rtmidi (cp312 win_amd64)
+                     + numpy + opencv-python-headless con --with-camera
   python/            Python 3.12.10 embedded
 ```
 
 Lo script scarica gli artefatti ufficiali (python.org e PyPI), li assembla e
 **verifica** il risultato: presenza di `python.exe`, del backend MIDI `.pyd`
 per cp312/win_amd64, dei moduli della libreria standard che l'applicazione usa
-e delle voci corrette nel file `python312._pth`.
+e delle voci corrette nel file `python312._pth`. Con `--with-camera` verifica
+anche `numpy` e il backend video di opencv.
 
 La versione di Python è fissata alla 3.12 perché è l'ultima serie per cui
 esistono wheel precompilate di `python-rtmidi` per Windows.
@@ -245,6 +334,59 @@ Restart=always
 [Install]
 WantedBy=multi-user.target
 ```
+
+## Configurazione
+
+`ex540-config.json` contiene tre sezioni; quella nuova riguarda le sorgenti:
+
+```json
+{
+  "limits": {"min": 0.0, "max": 20.0},
+  "output": {"mode": "off"},
+  "sources": {
+    "active": "camera",
+    "fallback": true,
+    "fallback_after": 2.5,
+    "fuse": true,
+    "match_tolerance": 0.5,
+    "auto_scale": true,
+    "serial": {"enabled": true},
+    "camera": {
+      "enabled": false,
+      "backend": "auto",
+      "device": "/dev/video0",
+      "width": 640,
+      "height": 480,
+      "fps": 5.0,
+      "roi": {"x": 0.22, "y": 0.34, "w": 0.56, "h": 0.24},
+      "threshold": 0,
+      "invert": "auto",
+      "min_confidence": 0.55,
+      "unit": "V DC"
+    }
+  }
+}
+```
+
+| Campo | Significato |
+|---|---|
+| `sources.active` | sorgente preferita (veloce): `serial` o `camera` |
+| `sources.fallback` | se la preferita tace, passa all'altra (purche' accesa e fresca) |
+| `sources.fallback_after` | secondi di silenzio prima di considerarla muta (0.2..60) |
+| `sources.fuse` | le due letture si aiutano: il riferimento vale sempre, la veloce riempie gli intervalli |
+| `sources.match_tolerance` | scarto massimo fra veloce e riferimento (frazione, 0.5 = 50%) |
+| `sources.auto_scale` | corregge da sola un punto decimale perso dalla telecamera |
+| `serial.enabled` | accende/spegne la lettura dal ricevitore RF |
+| `camera.enabled` | accende/spegne la telecamera |
+| `camera.backend` | `auto`, `opencv` o `ffmpeg` |
+| `camera.roi` | regione delle cifre, in frazioni del fotogramma (0..1) |
+| `camera.threshold` | `0` = soglia automatica di Otsu, altrimenti 1..255 |
+| `camera.invert` | `auto`, `dark` (segmenti scuri) o `light` (retroilluminato) |
+| `camera.min_confidence` | sotto questa affidabilità la lettura viene scartata |
+| `camera.unit` | unità mostrata accanto al valore (non viene letta dal display) |
+
+La configurazione si applica a caldo: accendere la telecamera non richiede di
+riavviare il server.
 
 ## Sicurezza
 

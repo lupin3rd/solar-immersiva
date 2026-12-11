@@ -40,10 +40,12 @@ SERIAL_KWARGS = {
 }
 
 #: Stati esposti alla UI.
+#: off       -> sorgente disabilitata dalla configurazione
 #: searching -> ricevitore non trovato
 #: error     -> porta trovata ma non apribile
 #: waiting   -> porta aperta, nessun campione (multimetro spento o fuori portata)
 #: live      -> frame in arrivo
+STATE_OFF = "off"
 STATE_SEARCHING = "searching"
 STATE_ERROR = "error"
 STATE_WAITING = "waiting"
@@ -75,11 +77,14 @@ class Reader:
         stale_after: float = 2.5,
         retry_delay: float = 2.0,
         on_reading: Callable[[Reading], None] | None = None,
+        enabled: bool = True,
     ) -> None:
         self._port = port
         self._stale_after = stale_after
         self._retry_delay = retry_delay
         self._on_reading = on_reading
+        self._enabled = enabled
+        self._wake = threading.Event()
 
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
@@ -105,23 +110,52 @@ class Reader:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         if self._thread is not None:
             self._thread.join(timeout=3.0)
             self._thread = None
 
+    def set_reading_hook(self, hook: Callable[[Reading], None] | None) -> None:
+        self._on_reading = hook
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Accende o spegne la sorgente seriale a caldo.
+
+        Spegnendola la porta viene chiusa (il ciclo di lettura esce appena
+        ``read`` torna) e lo stato passa a ``off``; riaccendendola si riapre.
+        """
+        if enabled == self._enabled:
+            return
+        self._enabled = enabled
+        if not enabled:
+            self._set_state(STATE_OFF)
+        self._wake.set()
+
+    def _wait(self, seconds: float) -> None:
+        self._wake.wait(seconds)
+        self._wake.clear()
+
     def _run(self) -> None:
         while not self._stop.is_set():
+            if not self._enabled:
+                self._set_state(STATE_OFF)
+                self._wait(0.4)
+                continue
             port = find_port(self._port)
             if port is None:
                 self._set_state(STATE_SEARCHING, "ricevitore USB non trovato")
-                self._stop.wait(self._retry_delay)
+                self._wait(self._retry_delay)
                 continue
 
             try:
                 connection = serial.Serial(port, **SERIAL_KWARGS)
             except (serial.SerialException, OSError) as exc:
                 self._set_state(STATE_ERROR, f"apertura {port} fallita: {exc}")
-                self._stop.wait(self._retry_delay)
+                self._wait(self._retry_delay)
                 continue
 
             try:
@@ -137,22 +171,31 @@ class Reader:
                 except Exception:  # pragma: no cover - chiusura difensiva
                     log.debug("chiusura porta fallita", exc_info=True)
 
-            if not self._stop.is_set():
+            if not self._stop.is_set() and self._enabled:
                 self._set_state(STATE_SEARCHING, "porta seriale chiusa, riapro...")
-                self._stop.wait(self._retry_delay)
+                self._wait(self._retry_delay)
 
     def _serve(self, connection: serial.Serial, port: str) -> None:
         # Documentato: senza DTR=1 e RTS=0 alcune unita' non trasmettono.
-        connection.dtr = True
-        connection.rts = False
-        connection.reset_input_buffer()
+        # Non tutti i dispositivi espongono le linee di controllo (i pty, per
+        # esempio, rifiutano l'ioctl): se il driver non le supporta si legge
+        # lo stesso, e il caso resta scritto nel log.
+        try:
+            connection.dtr = True
+            connection.rts = False
+        except (OSError, serial.SerialException) as exc:
+            log.debug("linee DTR/RTS non impostabili su %s: %s", port, exc)
+        try:
+            connection.reset_input_buffer()
+        except (OSError, serial.SerialException) as exc:
+            log.debug("svuotamento del buffer di ingresso fallito: %s", exc)
 
         parser = FrameParser()
         self.port_name = port
         self._set_state(STATE_WAITING)
         live = False
 
-        while not self._stop.is_set():
+        while not self._stop.is_set() and self._enabled:
             try:
                 chunk = connection.read(256)
             except (serial.SerialException, OSError) as exc:
@@ -174,8 +217,10 @@ class Reader:
                 if not live:
                     live = True
                     self._set_state(STATE_LIVE)
-                self._broadcast({"type": "reading", "ts": now, **reading.to_dict()})
 
+                # La lettura esce solo dall'hook: il coordinatore delle
+                # sorgenti la pubblica sul bus SSE marcata con ``source``.
+                # Pubblicarla anche qui la duplicherebbe.
                 if self._on_reading is not None:
                     try:
                         self._on_reading(reading)
@@ -224,6 +269,7 @@ class Reader:
             age = time.time() - self.last_frame_time
         return {
             "state": self.state,
+            "enabled": self._enabled,
             "port": self.port_name,
             "error": self.last_error,
             "frames": self.frames,

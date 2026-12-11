@@ -9,10 +9,12 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .camera import CameraCapture
 from .config import ConfigStore
 from .output import OutputRouter
 from .reader import Reader
 from .server import create_server
+from .sources import SourceHub
 
 log = logging.getLogger("ex540")
 
@@ -65,6 +67,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="porta seriale del ricevitore (default: autodetect per VID/PID)",
     )
     parser.add_argument(
+        "--camera",
+        default=None,
+        help="webcam puntata sul display (default: quella in configurazione)",
+    )
+    parser.add_argument(
         "--config",
         default=DEFAULT_CONFIG_NAME,
         help=f"file di configurazione JSON (default: {DEFAULT_CONFIG_NAME})",
@@ -95,24 +102,34 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     store = ConfigStore(Path(args.config))
+    if args.camera is not None:
+        # Override da riga di comando, non persistito nel file.
+        store.get().sources.camera.device = args.camera
+
     router = OutputRouter(store=store)
-    reader = Reader(
-        port=args.serial,
-        stale_after=args.stale_after,
-        on_reading=lambda reading: router.submit(reading.value),
-    )
-    # Il router pubblica gli eventi di invio sul bus SSE del reader.
+    reader = Reader(port=args.serial, stale_after=args.stale_after)
+    camera = CameraCapture(store=store)
+
+    # Il bus SSE e' quello del reader: seriale, telecamera e invio pubblicano
+    # tutti sullo stesso canale, cosi' la UI vede un flusso solo.
+    hub = SourceHub(store, reader, camera, router, publish=reader.publish)
+    reader.set_reading_hook(hub.on_serial)
+    camera.set_reading_hook(hub.on_camera)
+    camera.set_event_sink(reader.publish)
     router.set_event_sink(reader.publish)
 
     try:
-        server = create_server(args.host, args.port, reader, store, router)
+        server = create_server(
+            args.host, args.port, reader, store, router, camera, hub
+        )
     except OSError as exc:
         log.error("impossibile aprire %s:%s - %s", args.host, args.port, exc)
         return 1
 
     midi_warning = router.apply_config()
     router.start()
-    reader.start()
+    hub.apply_config()
+    hub.start()
 
     print()
     print(f"  ex540 {__version__} - dashboard multimetro")
@@ -122,8 +139,15 @@ def main(argv: list[str] | None = None) -> int:
     for address in local_addresses():
         print(f"    rete      http://{address}:{args.port}/")
     print()
+    sources = store.get().sources
     print(f"  configurazione  {store.path}")
     print(f"  uscita dati     {store.get().output.mode}")
+    print(
+        "  sorgenti        "
+        f"seriale {'on' if sources.serial.enabled else 'off'}, "
+        f"telecamera {'on' if sources.camera.enabled else 'off'} "
+        f"(attiva: {sources.active})"
+    )
     if midi_warning:
         print(f"    attenzione: {midi_warning}")
     print()
@@ -138,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         server.shutdown()
         server.server_close()
-        reader.stop()
+        hub.stop()
         router.stop()
     return 0
 

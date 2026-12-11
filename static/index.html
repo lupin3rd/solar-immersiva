@@ -131,6 +131,38 @@
     white-space: nowrap;
   }
 
+  /* ------------------------------------------------- riferimento apparato */
+
+  .reference {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    min-height: 1.7em;
+    margin: 0 0 4px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: .76rem;
+    color: var(--dim);
+  }
+
+  .reference[hidden] { display: none; }
+
+  .reference .ref-label {
+    font-size: .62rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+
+  .ref-source { color: #9fb0c7; }
+  .ref-value { color: var(--text); font-variant-numeric: tabular-nums; }
+  .ref-delta { font-variant-numeric: tabular-nums; }
+  .ref-delta.warn { color: var(--wait); }
+  .ref-age { margin-left: auto; }
+  .ref-age.warn { color: var(--wait); }
+
   .flags {
     display: flex;
     flex-wrap: wrap;
@@ -329,6 +361,194 @@
 
   .out-status.error { color: var(--error); }
 
+  /* ------------------------------------------------------------ sorgenti */
+
+  .sources { grid-column: 1 / -1; }
+
+  .src-grid {
+    display: grid;
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+    gap: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    margin-top: 6px;
+  }
+
+  .src {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: #0d1220;
+    transition: opacity .2s ease, border-color .2s ease;
+  }
+
+  .src.disabled { opacity: .55; }
+
+  .src-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .src-name {
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .src-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-family: var(--mono);
+  }
+
+  .src-readout span:first-child {
+    font-size: 1.6rem;
+    font-variant-numeric: tabular-nums;
+    transition: color .2s ease;
+  }
+
+  .src-readout span:first-child.reject { color: var(--error); }
+
+  .src-unit { font-size: .8rem; color: var(--dim); }
+
+  .src-meta {
+    margin: 0;
+    font-family: var(--mono);
+    font-size: .72rem;
+    line-height: 1.45;
+    color: var(--dim);
+    min-height: 2.9em;
+  }
+
+  .src-pick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: .72rem;
+    letter-spacing: .04em;
+    color: var(--dim);
+    cursor: pointer;
+  }
+
+  .src-pick input { accent-color: var(--live); }
+
+  .switch { position: relative; display: inline-flex; cursor: pointer; }
+  .switch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .switch .track {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    border-radius: 999px;
+    background: #1b2434;
+    border: 1px solid var(--line);
+    transition: background .18s ease, border-color .18s ease;
+  }
+
+  .switch .track::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--dim);
+    transition: transform .18s ease, background .18s ease;
+  }
+
+  .switch input:checked + .track { background: #123a2c; border-color: #2b6d54; }
+  .switch input:checked + .track::after { transform: translateX(18px); background: var(--live); }
+  .switch input:focus-visible + .track { box-shadow: 0 0 0 3px rgba(61, 220, 151, .25); }
+
+  .preview {
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #05070c;
+    border: 1px solid var(--line);
+  }
+
+  .preview canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  .preview-note {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 12px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: .78rem;
+    color: var(--dim);
+    background: rgba(5, 7, 12, .55);
+  }
+
+  .preview-note[hidden] { display: none; }
+
+  .src-settings summary {
+    cursor: pointer;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--dim);
+  }
+
+  .src-settings[open] summary { color: var(--text); }
+  .src-settings .out-grid { margin-top: 10px; }
+
+  .src-fallback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 22px;
+    margin-top: 14px;
+  }
+
+  .src-fallback .field {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    letter-spacing: .08em;
+  }
+
+  .src-fallback .field input { width: 5.5rem; }
+
+  .src-badge {
+    font-size: .62rem;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid #2f4468;
+    color: #9fb0c7;
+    white-space: nowrap;
+  }
+
   /* ---------------------------------------------------------------- comune */
 
   .hint {
@@ -367,6 +587,7 @@
   <main class="panel">
     <header>
       <h1>Extech EX540 / EX542</h1>
+      <span class="src-badge" id="activeBadge">seriale</span>
       <span class="status" id="status" data-state="offline">
         <span class="dot"></span><span id="statusText">connessione…</span>
       </span>
@@ -377,6 +598,15 @@
       <span id="unit"></span>
     </div>
 
+    <div class="reference" id="reference" hidden>
+      <span class="ref-label">riferimento</span>
+      <span class="ref-source" id="refSource">—</span>
+      <span class="ref-value" id="refValue">—</span>
+      <span class="ref-unit" id="refUnit"></span>
+      <span class="ref-delta" id="refDelta"></span>
+      <span class="ref-age" id="refAge"></span>
+    </div>
+
     <div class="flags" id="flags"></div>
 
     <canvas id="chart" width="640" height="84"></canvas>
@@ -384,7 +614,7 @@
     <p class="hint" id="hint">In attesa del server…</p>
 
     <footer>
-      <span>porta <b id="metaPort">—</b></span>
+      <span><span id="metaPortLabel">porta</span> <b id="metaPort">—</b></span>
       <span>frequenza <b id="metaRate">—</b></span>
       <span>campioni <b id="metaFrames">0</b></span>
       <span>aggiornato <b id="metaAge">—</b></span>
@@ -428,6 +658,122 @@
 
     <p class="hint" id="gaugeHint">Imposta minimo e massimo: la lancetta copre quel campo e il
       valore viene rimappato da 0.0 a 1.0.</p>
+  </section>
+
+  <section class="panel sources" id="sources">
+    <header>
+      <h1>Sorgenti di misura</h1>
+      <span class="status" id="srcActive" data-state="serial">
+        <span class="dot"></span><span id="srcActiveText">attiva: seriale</span>
+      </span>
+    </header>
+
+    <div class="src-grid">
+      <article class="src" id="cardSerial">
+        <div class="src-head">
+          <span class="src-name">Seriale RF</span>
+          <label class="switch" title="abilita o disabilita la sorgente seriale">
+            <input type="checkbox" id="serialEnabled">
+            <span class="track"></span>
+          </label>
+        </div>
+        <div class="src-readout">
+          <span id="serialValue">—</span><span class="src-unit" id="serialUnit"></span>
+        </div>
+        <p class="src-meta" id="serialMeta">porta —</p>
+        <label class="src-pick">
+          <input type="radio" name="activeSource" value="serial" id="pickSerial">
+          <span>alimenta lancetta e uscita</span>
+        </label>
+      </article>
+
+      <article class="src" id="cardCamera">
+        <div class="src-head">
+          <span class="src-name">Telecamera · 7 segmenti</span>
+          <label class="switch" title="abilita o disabilita la telecamera">
+            <input type="checkbox" id="cameraEnabled">
+            <span class="track"></span>
+          </label>
+        </div>
+
+        <div class="preview">
+          <canvas id="preview" width="640" height="480"></canvas>
+          <div class="preview-note" id="previewNote">telecamera spenta</div>
+        </div>
+
+        <div class="src-readout">
+          <span id="cameraValue">—</span><span class="src-unit" id="cameraUnit"></span>
+        </div>
+        <p class="src-meta" id="cameraMeta">telecamera spenta</p>
+        <label class="src-pick">
+          <input type="radio" name="activeSource" value="camera" id="pickCamera">
+          <span>alimenta lancetta e uscita</span>
+        </label>
+
+        <details class="src-settings" id="camSettings">
+          <summary>impostazioni telecamera</summary>
+          <div class="out-grid">
+            <label class="field">dispositivo
+              <input id="camDevice" type="text" list="camDevices" spellcheck="false"
+                     autocomplete="off" placeholder="/dev/video0">
+            </label>
+            <datalist id="camDevices"></datalist>
+            <label class="field">larghezza
+              <input id="camWidth" type="number" min="64" max="3840" step="1">
+            </label>
+            <label class="field">altezza
+              <input id="camHeight" type="number" min="48" max="2160" step="1">
+            </label>
+            <label class="field">fotogrammi/s
+              <input id="camFps" type="number" min="0.5" max="30" step="0.5">
+            </label>
+            <label class="field">unità mostrata
+              <input id="camUnit" type="text" spellcheck="false" maxlength="16">
+            </label>
+            <label class="field">affidabilità minima
+              <input id="camConfidence" type="number" min="0" max="1" step="0.05">
+            </label>
+            <label class="field">polarità
+              <select id="camInvert">
+                <option value="auto">automatica</option>
+                <option value="dark">segmenti scuri</option>
+                <option value="light">segmenti chiari</option>
+              </select>
+            </label>
+            <label class="field">soglia (0 = auto)
+              <input id="camThreshold" type="number" min="0" max="255" step="1">
+            </label>
+          </div>
+          <div class="out-footer">
+            <button type="button" id="camApply">applica</button>
+            <span class="out-status" id="camStatus">—</span>
+          </div>
+        </details>
+      </article>
+    </div>
+
+    <div class="src-fallback">
+      <label class="src-pick">
+        <input type="checkbox" id="fallbackEnabled">
+        <span>se la sorgente attiva tace, usa l'altra come riserva</span>
+      </label>
+      <label class="field">dopo
+        <input id="fallbackAfter" type="number" min="0.2" max="60" step="0.5"> s
+      </label>
+      <label class="src-pick">
+        <input type="checkbox" id="fuseEnabled">
+        <span>le due letture si aiutano: il riferimento vale sempre, la veloce riempie gli intervalli</span>
+      </label>
+      <label class="field">scarto max
+        <input id="matchTolerance" type="number" min="0" max="500" step="5"> %
+      </label>
+    </div>
+
+    <p class="hint" id="srcHint">La sorgente scelta (di norma la telecamera, più
+      reattiva) riempie gli intervalli; l'altra fa da <strong>riferimento</strong> e
+      vale sempre: le sue letture correggono la veloce quando stridono, e restano
+      visibili sotto la misura. Se la veloce tace, la misura continua con il
+      riferimento (badge <strong>riserva</strong>).</p>
   </section>
 
   <section class="panel output" id="output" data-mode="off">
@@ -540,11 +886,80 @@
     hint: $("outHint"),
   };
 
+  // -------------------------------------------------------------- sorgenti
+
+  const src = {
+    cardSerial: $("cardSerial"),
+    cardCamera: $("cardCamera"),
+    active: $("srcActive"),
+    activeText: $("srcActiveText"),
+    activeBadge: $("activeBadge"),
+    hint: $("srcHint"),
+    serialEnabled: $("serialEnabled"),
+    cameraEnabled: $("cameraEnabled"),
+    pickSerial: $("pickSerial"),
+    pickCamera: $("pickCamera"),
+    serialValue: $("serialValue"),
+    serialUnit: $("serialUnit"),
+    serialMeta: $("serialMeta"),
+    cameraValue: $("cameraValue"),
+    cameraUnit: $("cameraUnit"),
+    cameraMeta: $("cameraMeta"),
+    camDevice: $("camDevice"),
+    camWidth: $("camWidth"),
+    camHeight: $("camHeight"),
+    camFps: $("camFps"),
+    camUnit: $("camUnit"),
+    camConfidence: $("camConfidence"),
+    camInvert: $("camInvert"),
+    camThreshold: $("camThreshold"),
+    fallbackEnabled: $("fallbackEnabled"),
+    fallbackAfter: $("fallbackAfter"),
+    fuseEnabled: $("fuseEnabled"),
+    matchTolerance: $("matchTolerance"),
+    reference: $("reference"),
+    refSource: $("refSource"),
+    refValue: $("refValue"),
+    refUnit: $("refUnit"),
+    refDelta: $("refDelta"),
+    refAge: $("refAge"),
+    camApply: $("camApply"),
+    camStatus: $("camStatus"),
+    camSettings: $("camSettings"),
+    preview: $("preview"),
+    previewNote: $("previewNote"),
+  };
+
+  // Stato delle due sorgenti: ognuna ha la propria lettura e il proprio stato,
+  // la configurazione del server decide se sono accese e quale e' attiva.
+  const sources = {
+    active: "serial",
+    effective: "serial",
+    fallback: true,
+    fallbackAfter: 2.5,
+    serial: { enabled: true, state: "off", reading: null, at: 0, snapshot: {} },
+    camera: { enabled: false, state: "off", reading: null, at: 0, snapshot: {} },
+  };
+
+  const settings = { camera: null };
+
+  const preview = {
+    ctx: src.preview.getContext("2d"),
+    token: 0,
+    running: false,
+    width: 0,
+    height: 0,
+  };
+
+  let roi = { x: 0.22, y: 0.34, w: 0.56, h: 0.24 };
+  let dragging = null;
+
   let unit = null;        // unita' corrente: se cambia, il grafico riparte
   let points = [];        // ultimi valori per lo sparkline
   let frameTimes = [];    // per stimare la frequenza di arrivo
   let lastReadingAt = 0;  // timestamp locale dell'ultimo campione
   let lastReading = null; // ultima misura, per ridisegnare al cambio dei limiti
+  let lastUsed = null;    // ultima lettura entrata nel flusso di uscita
   let state = "offline";
   let midiAvailable = null;
   let limitsTimer = null;
@@ -554,6 +969,7 @@
     waiting: "in attesa di segnale",
     searching: "ricevitore non trovato",
     error: "errore",
+    off: "sorgente spenta",
     offline: "server non raggiungibile",
   };
 
@@ -565,6 +981,24 @@
     offline: "Connessione al server persa, tento di riconnettermi…",
   };
 
+  const CAMERA_HINTS = {
+    live: "Lettura del display in corso dalla telecamera.",
+    waiting:
+      "Telecamera attiva ma nessuna cifra valida: inquadra il display, trascina il " +
+      "riquadro giallo sull'area dei numeri e controlla affidabilit\u00e0, polarit\u00e0 e messa a fuoco.",
+    error:
+      "Problema con la telecamera: controlla dispositivo e risoluzione nelle " +
+      "impostazioni della scheda \u00abTelecamera\u00bb.",
+    off: "Telecamera spenta: accendila con l'interruttore nella scheda \u00abTelecamera\u00bb.",
+    offline: "Connessione al server persa, tento di riconnettermi\u2026",
+  };
+
+  function hintFor(next) {
+    const kind = sources.effective || sources.active;
+    if (kind === "camera") return CAMERA_HINTS[next] || "";
+    return HINTS[next] || "";
+  }
+
   const GAUGE_HINT_DEFAULT =
     "Imposta minimo e massimo: la lancetta copre quel campo e il valore viene rimappato da 0.0 a 1.0.";
 
@@ -574,24 +1008,19 @@
     state = next;
     ui.status.dataset.state = next;
     ui.statusText.textContent = LABELS[next] || next;
-    ui.hint.innerHTML = detail ? escapeHtml(detail) : (HINTS[next] || "");
+    ui.hint.innerHTML = detail ? escapeHtml(detail) : hintFor(next);
     ui.value.classList.toggle("stale", next !== "live");
   }
 
-  function renderReading(r) {
+  function renderReadout(r) {
     lastReading = r;
-
-    if (r.unit !== unit) {
-      unit = r.unit;
-      points = [];
-    }
 
     ui.value.textContent = r.value.toFixed(r.decimals);
     ui.value.classList.remove("stale");
     ui.unit.textContent = r.unit;
 
     ui.flags.replaceChildren();
-    for (const name of r.flags) {
+    for (const name of r.flags || []) {
       const chip = document.createElement("span");
       chip.className = "flag";
       chip.textContent = name;
@@ -603,6 +1032,30 @@
       chip.textContent = "OVERLOAD";
       ui.flags.append(chip);
     }
+    if (r.source === "camera" && r.confidence !== undefined) {
+      const chip = document.createElement("span");
+      chip.className = "flag";
+      chip.textContent = `CAM ${Math.round(r.confidence * 100)}%`;
+      ui.flags.append(chip);
+    }
+  }
+
+  function clearReadout() {
+    lastReading = null;
+    ui.value.textContent = "—";
+    ui.value.classList.add("stale");
+    ui.unit.textContent = "";
+    ui.flags.replaceChildren();
+    updateGauge();
+  }
+
+  function renderReading(r) {
+    if (r.unit !== unit) {
+      unit = r.unit;
+      points = [];
+    }
+
+    renderReadout(r);
 
     points.push(r.value);
     if (points.length > MAX_POINTS) points.shift();
@@ -775,12 +1228,16 @@
     gauge.minInput, gauge.maxInput, out.mode,
     out.oscHost, out.oscPort, out.oscAddress,
     out.midiPort, out.midiChannel, out.midiControl,
+    src.fallbackAfter, src.matchTolerance,
+    src.camDevice, src.camWidth, src.camHeight, src.camFps,
+    src.camUnit, src.camConfidence, src.camInvert, src.camThreshold,
   ];
 
   const isEditing = () => configFields().includes(document.activeElement);
 
   function applyConfig(cfg, force = false) {
     if (!cfg) return;
+
     if (force || !isEditing()) {
       gauge.minInput.value = String(cfg.limits.min);
       gauge.maxInput.value = String(cfg.limits.max);
@@ -796,10 +1253,48 @@
     gauge.limitMax = cfg.limits.max;
     out.root.dataset.mode = cfg.output.mode;
     setOutState(cfg.output.mode);
+
+    if (cfg.sources) {
+      settings.camera = cfg.sources.camera;
+      sources.active = cfg.sources.active;
+      sources.fallback = cfg.sources.fallback;
+      sources.fallbackAfter = cfg.sources.fallback_after;
+      sources.fuse = cfg.sources.fuse;
+      sources.tolerance = cfg.sources.match_tolerance;
+      sources.serial.enabled = cfg.sources.serial.enabled;
+      sources.camera.enabled = cfg.sources.camera.enabled;
+
+      if (force || !isEditing()) {
+        src.fallbackEnabled.checked = cfg.sources.fallback;
+        src.fallbackAfter.value = String(cfg.sources.fallback_after);
+        src.fuseEnabled.checked = cfg.sources.fuse;
+        src.matchTolerance.value = String(Math.round(cfg.sources.match_tolerance * 100));
+        src.serialEnabled.checked = cfg.sources.serial.enabled;
+        src.cameraEnabled.checked = cfg.sources.camera.enabled;
+        src.camDevice.value = cfg.sources.camera.device;
+        src.camWidth.value = String(cfg.sources.camera.width);
+        src.camHeight.value = String(cfg.sources.camera.height);
+        src.camFps.value = String(cfg.sources.camera.fps);
+        src.camUnit.value = cfg.sources.camera.unit;
+        src.camConfidence.value = String(cfg.sources.camera.min_confidence);
+        src.camInvert.value = cfg.sources.camera.invert;
+        src.camThreshold.value = String(cfg.sources.camera.threshold);
+        if (!dragging) {
+          roi = { ...cfg.sources.camera.roi };
+          drawOverlay();
+        }
+      }
+
+      syncPreview(cfg.sources.camera.enabled);
+      refreshActive();
+      renderSourceCards();
+    }
+
     updateGauge();
   }
 
   function currentConfig() {
+    const camera = settings.camera || {};
     return {
       limits: {
         min: Number.parseFloat(gauge.minInput.value),
@@ -818,10 +1313,37 @@
           control: Number.parseInt(out.midiControl.value, 10),
         },
       },
+      sources: {
+        active: sources.active,
+        fallback: src.fallbackEnabled.checked,
+        fallback_after: Number.parseFloat(src.fallbackAfter.value),
+        fuse: src.fuseEnabled.checked,
+        match_tolerance: Number.parseFloat(src.matchTolerance.value) / 100,
+        serial: { enabled: src.serialEnabled.checked },
+        camera: {
+          enabled: src.cameraEnabled.checked,
+          backend: camera.backend || "auto",
+          device: src.camDevice.value.trim(),
+          width: Number.parseInt(src.camWidth.value, 10),
+          height: Number.parseInt(src.camHeight.value, 10),
+          fps: Number.parseFloat(src.camFps.value),
+          roi: { ...roi },
+          threshold: Number.parseInt(src.camThreshold.value, 10),
+          invert: src.camInvert.value,
+          min_confidence: Number.parseFloat(src.camConfidence.value),
+          unit: src.camUnit.value.trim(),
+        },
+      },
     };
   }
 
-  async function postConfig(force) {
+  function setCamStatus(text, isError = false) {
+    src.camStatus.textContent = text;
+    src.camStatus.classList.toggle("error", isError);
+  }
+
+  async function postConfig(force, where = "output") {
+    const setStatus = where === "camera" ? setCamStatus : setOutStatus;
     try {
       const response = await fetch("/api/config", {
         method: "POST",
@@ -830,15 +1352,15 @@
       });
       const data = await response.json();
       if (!response.ok) {
-        setOutStatus(data.error || "configurazione rifiutata", true);
+        setStatus(data.error || "configurazione rifiutata", true);
         return false;
       }
       applyConfig(data.config, force);
-      if (data.warning) setOutStatus(data.warning, true);
-      else setOutStatus("applicato");
+      if (data.warning) setStatus(data.warning, true);
+      else setStatus("applicato");
       return true;
     } catch {
-      setOutStatus("server non raggiungibile", true);
+      setStatus("server non raggiungibile", true);
       return false;
     }
   }
@@ -919,6 +1441,434 @@
     }
   }
 
+  // ------------------------------------------------------------- sorgenti
+
+  const STATE_NAMES = {
+    live: "live",
+    waiting: "nessuna lettura",
+    searching: "in ricerca",
+    error: "errore",
+    off: "spenta",
+  };
+
+  function sourceState(kind) {
+    const entry = sources[kind];
+    if (!entry.enabled) return "off";
+    return entry.state || "waiting";
+  }
+
+  /** Pie' di pagina del pannello principale, sulla sorgente attiva. */
+  function renderMeta() {
+    const kind = sources.effective || sources.active;
+    const snapshot = sources[kind].snapshot || {};
+
+    $("metaPortLabel").textContent = kind === "serial" ? "porta" : "dispositivo";
+    ui.port.textContent = (kind === "serial" ? snapshot.port : snapshot.device) || "—";
+    ui.frames.textContent = snapshot.frames ?? 0;
+    ui.rate.textContent = snapshot.fps
+      ? `${Number(snapshot.fps).toFixed(2)} Hz`
+      : estimateRate();
+  }
+
+  /** Sorgente di riferimento: l'altra rispetto a quella scelta. */
+  function referenceSource() {
+    if (sources.reference !== undefined) return sources.reference;
+    return sources.active === "camera" ? "serial" : "camera";
+  }
+
+  /** Riga sotto la misura: il valore dell'apparato, sempre visibile. */
+  function renderReference() {
+    const kind = referenceSource();
+    if (!kind) {
+      src.reference.hidden = true;
+      return;
+    }
+    src.reference.hidden = false;
+    src.refSource.textContent = kind === "serial" ? "seriale" : "telecamera";
+
+    const entry = sources[kind];
+    const reading = entry.reading;
+    if (!reading || reading.value === null || reading.value === undefined) {
+      src.refValue.textContent = "in attesa";
+      src.refUnit.textContent = "";
+      src.refDelta.textContent = "";
+      src.refAge.textContent = "";
+      src.refAge.classList.remove("warn");
+      return;
+    }
+
+    src.refValue.textContent = reading.value.toFixed(reading.decimals);
+    src.refUnit.textContent = reading.unit || "";
+
+    if (lastUsed && lastUsed.value !== null && lastUsed.source !== kind) {
+      const delta = lastUsed.value - reading.value;
+      const digits = Math.max(reading.decimals || 0, lastUsed.decimals || 0);
+      src.refDelta.textContent = `Δ ${delta >= 0 ? "+" : ""}${delta.toFixed(digits)}`;
+      const limit = Math.max(1e-9, Math.abs(reading.value) * sources.tolerance * 0.05);
+      src.refDelta.classList.toggle("warn", Math.abs(delta) > limit);
+    } else {
+      src.refDelta.textContent = "";
+      src.refDelta.classList.remove("warn");
+    }
+
+    const age = entry.at ? (Date.now() - entry.at) / 1000 : null;
+    src.refAge.textContent = age === null ? "" : age < 1.5 ? "ora" : `${age.toFixed(0)} s fa`;
+    src.refAge.classList.toggle("warn", age !== null && age > 4);
+  }
+
+  const SOURCE_NAMES = { serial: "seriale", camera: "telecamera" };
+
+  /** Etichetta di chi sta dando il valore: "telecamera + seriale", ... */
+  function activeLabel() {
+    const mode = sources.mode || "none";
+    if (mode === "fused") {
+      const fast = SOURCE_NAMES[sources.active] || sources.active;
+      const reference = SOURCE_NAMES[sources.active === "serial" ? "camera" : "serial"];
+      return `${fast} + ${reference}`;
+    }
+    if (mode === "none") return "in attesa";
+    return SOURCE_NAMES[mode] + (mode === sources.active ? "" : " (riserva)");
+  }
+
+  /** Ridisegna la testata e la misura principale sulla sorgente in uso. */
+  function refreshActive() {
+    const preferred = sources.active;
+    const effective = sources.effective || preferred;
+
+    src.pickSerial.checked = preferred === "serial";
+    src.pickCamera.checked = preferred === "camera";
+    src.active.dataset.state = effective;
+    const label = activeLabel();
+    src.activeText.textContent = `attiva: ${label}`;
+    src.activeBadge.textContent = label;
+
+    renderMeta();
+    renderReference();
+
+    const entry = sources[effective];
+    if (!entry.enabled) {
+      lastUsed = null;
+      clearReadout();
+    } else if (lastUsed && lastUsed.value !== null && lastUsed.value !== undefined) {
+      renderReadout(lastUsed);
+      const usedEntry = sources[lastUsed.source] || entry;
+      lastReadingAt = usedEntry.at || lastReadingAt;
+      updateGauge();
+    } else {
+      clearReadout();
+    }
+    setState(sourceState(effective));
+  }
+
+  function serialDetail(entry) {
+    if (!entry.enabled) return "spenta";
+    const snapshot = entry.snapshot || {};
+    const parts = [];
+    if (snapshot.port) parts.push(`porta ${snapshot.port}`);
+    parts.push(STATE_NAMES[entry.state] || entry.state || "—");
+    if (snapshot.frames) parts.push(`${snapshot.frames} campioni`);
+    if (snapshot.error) parts.push(snapshot.error);
+    return parts.join(" · ");
+  }
+
+  function cameraDetail(entry) {
+    if (!entry.enabled) return "spenta";
+    const snapshot = entry.snapshot || {};
+    const parts = [];
+    if (snapshot.state) parts.push(STATE_NAMES[snapshot.state] || snapshot.state);
+    if (snapshot.device) parts.push(snapshot.device);
+    if (snapshot.width && snapshot.height) parts.push(`${snapshot.width}×${snapshot.height}`);
+    if (snapshot.fps) parts.push(`${snapshot.fps} fps`);
+    const reading = snapshot.reading;
+    if (sources.scale && sources.scale !== 1) {
+      parts.push(`correzione ×${sources.scale}`);
+      if (reading && reading.text) parts.push(`letto ${reading.text}`);
+    }
+    if (reading) {
+      parts.push(`affidabilità ${Math.round((reading.confidence || 0) * 100)}%`);
+      if (!reading.accepted && reading.reason) parts.push(reading.reason);
+    }
+    if (snapshot.error) parts.push(snapshot.error);
+    return parts.join(" · ");
+  }
+
+  function renderSourceCards() {
+    src.cardSerial.classList.toggle("disabled", !sources.serial.enabled);
+    src.cardCamera.classList.toggle("disabled", !sources.camera.enabled);
+
+    const serial = sources.serial;
+    const reading = serial.reading;
+    src.serialValue.textContent =
+      reading && reading.value !== null ? reading.value.toFixed(reading.decimals) : "—";
+    src.serialUnit.textContent = reading ? reading.unit : "";
+    src.serialMeta.textContent = serialDetail(serial);
+
+    const camera = sources.camera;
+    const frame = camera.snapshot && camera.snapshot.reading;
+    if (frame) {
+      // Con la correzione decimale attiva vale il numero corretto, non il
+      // testo grezzo letto dalla telecamera.
+      const hasValue = frame.value !== null && frame.value !== undefined;
+      src.cameraValue.textContent = hasValue
+        ? frame.value.toFixed(frame.decimals || 0)
+        : (frame.text || "—");
+      src.cameraValue.classList.toggle("reject", !frame.accepted);
+      src.cameraUnit.textContent = frame.accepted ? ((settings.camera || {}).unit || "") : "";
+    } else {
+      src.cameraValue.textContent = "—";
+      src.cameraValue.classList.remove("reject");
+      src.cameraUnit.textContent = "";
+    }
+    src.cameraMeta.textContent = cameraDetail(camera);
+  }
+
+  /** Applica lo snapshot delle sorgenti arrivato dal server. */
+  function applySourcesSnapshot(snapshot) {
+    if (!snapshot) return;
+    if (snapshot.active) sources.active = snapshot.active;
+    if (snapshot.effective) sources.effective = snapshot.effective;
+    if (snapshot.fallback !== undefined) sources.fallback = snapshot.fallback;
+    if (snapshot.fallback_after !== undefined) sources.fallbackAfter = snapshot.fallback_after;
+    if (snapshot.fuse !== undefined) sources.fuse = snapshot.fuse;
+    if (snapshot.match_tolerance !== undefined) sources.tolerance = snapshot.match_tolerance;
+    if (snapshot.scale !== undefined) sources.scale = snapshot.scale;
+    if (snapshot.reference !== undefined) sources.reference = snapshot.reference;
+    if (snapshot.mode !== undefined) sources.mode = snapshot.mode;
+
+    if (snapshot.serial) {
+      sources.serial.enabled = snapshot.serial.enabled;
+      sources.serial.snapshot = snapshot.serial;
+      if (snapshot.serial.state) sources.serial.state = snapshot.serial.state;
+      if (snapshot.serial.last) sources.serial.reading = snapshot.serial.last;
+    }
+    if (snapshot.camera) {
+      sources.camera.enabled = snapshot.camera.enabled;
+      sources.camera.snapshot = snapshot.camera;
+      if (snapshot.camera.state) sources.camera.state = snapshot.camera.state;
+      if (snapshot.camera.last) sources.camera.reading = snapshot.camera.last;
+    }
+
+    renderSourceCards();
+    refreshActive();
+  }
+
+  // ------------------------------------------------------- anteprima webcam
+
+  function syncPreview(enabled) {
+    if (enabled && !preview.running) {
+      preview.running = true;
+      src.previewNote.hidden = false;
+      src.previewNote.textContent = "in attesa del primo fotogramma…";
+      previewLoop(++preview.token);
+    } else if (!enabled && preview.running) {
+      preview.running = false;
+      preview.token++;
+      preview.ctx.clearRect(0, 0, src.preview.width, src.preview.height);
+      src.previewNote.hidden = false;
+      src.previewNote.textContent = "telecamera spenta";
+    }
+  }
+
+  async function previewLoop(token) {
+    while (token === preview.token) {
+      if (document.hidden) {
+        // Con la scheda in secondo piano non c'e' niente da disegnare.
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        continue;
+      }
+      try {
+        const response = await fetch("/api/camera/frame", { cache: "no-store" });
+        if (response.ok) {
+          const buffer = await response.arrayBuffer();
+          const width = Number(response.headers.get("X-Frame-Width"));
+          const height = Number(response.headers.get("X-Frame-Height"));
+          drawPreview(new Uint8Array(buffer), width, height);
+          src.previewNote.hidden = true;
+        } else if (response.status === 404) {
+          src.previewNote.hidden = false;
+          src.previewNote.textContent = "in attesa del primo fotogramma…";
+        }
+      } catch {
+        src.previewNote.hidden = false;
+        src.previewNote.textContent = "anteprima non disponibile";
+      }
+      await new Promise((resolve) => setTimeout(resolve, 140));
+    }
+  }
+
+  function drawPreview(gray, width, height) {
+    if (!width || !height || gray.length < width * height) return;
+    if (src.preview.width !== width || src.preview.height !== height) {
+      src.preview.width = width;
+      src.preview.height = height;
+      preview.width = width;
+      preview.height = height;
+    }
+
+    const image = preview.ctx.createImageData(width, height);
+    const data = image.data;
+    for (let index = 0, p = 0; index < width * height; index++, p += 4) {
+      const value = gray[index];
+      data[p] = value;
+      data[p + 1] = value;
+      data[p + 2] = value;
+      data[p + 3] = 255;
+    }
+    preview.ctx.putImageData(image, 0, 0);
+    drawOverlay();
+  }
+
+  function drawOverlay() {
+    const ctx = preview.ctx;
+    const width = src.preview.width;
+    const height = src.preview.height;
+    if (!width || !height || !sources.camera.enabled) return;
+
+    ctx.save();
+
+    // Riquadri dei glifi letti nell'ultimo fotogramma.
+    const frame = sources.camera.snapshot && sources.camera.snapshot.reading;
+    const scale = Math.max(1, width / 480);
+    if (frame && frame.glyphs) {
+      ctx.lineWidth = scale;
+      ctx.font = `${Math.round(11 * scale)}px ui-monospace, monospace`;
+      for (const glyph of frame.glyphs) {
+        ctx.strokeStyle = glyph.char === "?" ? "rgba(255, 92, 108, .85)" : "rgba(61, 220, 151, .8)";
+        ctx.strokeRect(glyph.x, glyph.y, glyph.w, glyph.h);
+        ctx.fillStyle = glyph.char === "?" ? "#ff5c6c" : "#3ddc97";
+        ctx.fillText(glyph.char, glyph.x, Math.max(10 * scale, glyph.y - 2 * scale));
+      }
+    }
+
+    // Regione di interesse, trascinabile.
+    const x = roi.x * width;
+    const y = roi.y * height;
+    const w = roi.w * width;
+    const h = roi.h * height;
+    ctx.strokeStyle = "#f5b942";
+    ctx.lineWidth = Math.max(2, width / 320);
+    ctx.setLineDash([8 * scale, 6 * scale]);
+    ctx.strokeRect(x, y, w, h);
+    ctx.setLineDash([]);
+
+    const handle = Math.max(5, width / 110);
+    ctx.fillStyle = "#f5b942";
+    for (const [hx, hy] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
+      ctx.fillRect(hx - handle / 2, hy - handle / 2, handle, handle);
+    }
+    ctx.restore();
+  }
+
+  function canvasPoint(event) {
+    const rect = src.preview.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) / rect.width,
+      y: (event.clientY - rect.top) / rect.height,
+    };
+  }
+
+  function nearCorner(point) {
+    const corners = {
+      nw: [roi.x, roi.y],
+      ne: [roi.x + roi.w, roi.y],
+      sw: [roi.x, roi.y + roi.h],
+      se: [roi.x + roi.w, roi.y + roi.h],
+    };
+    const tolerance = 0.045;
+    for (const [name, [cx, cy]] of Object.entries(corners)) {
+      if (Math.abs(point.x - cx) < tolerance && Math.abs(point.y - cy) < tolerance) {
+        return name;
+      }
+    }
+    return null;
+  }
+
+  function clampRoi() {
+    roi.w = Math.min(1, Math.max(0.03, roi.w));
+    roi.h = Math.min(1, Math.max(0.03, roi.h));
+    roi.x = Math.min(1 - roi.w, Math.max(0, roi.x));
+    roi.y = Math.min(1 - roi.h, Math.max(0, roi.y));
+  }
+
+  const FIXED_CORNER = {
+    nw: (box) => ({ x: box.x + box.w, y: box.y + box.h }),
+    ne: (box) => ({ x: box.x, y: box.y + box.h }),
+    sw: (box) => ({ x: box.x + box.w, y: box.y }),
+    se: (box) => ({ x: box.x, y: box.y }),
+  };
+
+  src.preview.addEventListener("pointerdown", (event) => {
+    if (!sources.camera.enabled) return;
+    const point = canvasPoint(event);
+    const corner = nearCorner(point);
+    const inside =
+      point.x >= roi.x && point.x <= roi.x + roi.w &&
+      point.y >= roi.y && point.y <= roi.y + roi.h;
+
+    if (corner) {
+      dragging = { mode: "corner", corner, start: { ...roi } };
+    } else if (inside) {
+      dragging = { mode: "move", origin: point, start: { ...roi } };
+    } else {
+      dragging = { mode: "new", origin: point, start: { ...roi } };
+      roi = { x: point.x, y: point.y, w: 0.001, h: 0.001 };
+    }
+    src.preview.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    drawOverlay();
+  });
+
+  src.preview.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    const point = canvasPoint(event);
+
+    if (dragging.mode === "move") {
+      roi.x = Math.min(1 - roi.w, Math.max(0, dragging.start.x + point.x - dragging.origin.x));
+      roi.y = Math.min(1 - roi.h, Math.max(0, dragging.start.y + point.y - dragging.origin.y));
+    } else if (dragging.mode === "corner") {
+      const fixed = FIXED_CORNER[dragging.corner](dragging.start);
+      roi.x = Math.min(fixed.x, point.x);
+      roi.y = Math.min(fixed.y, point.y);
+      roi.w = Math.abs(point.x - fixed.x);
+      roi.h = Math.abs(point.y - fixed.y);
+    } else {
+      roi.x = Math.min(dragging.origin.x, point.x);
+      roi.y = Math.min(dragging.origin.y, point.y);
+      roi.w = Math.abs(point.x - dragging.origin.x);
+      roi.h = Math.abs(point.y - dragging.origin.y);
+    }
+    drawOverlay();
+  });
+
+  src.preview.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = null;
+    clampRoi();
+    drawOverlay();
+    postConfig(true, "camera");
+  });
+
+  src.preview.addEventListener("pointercancel", () => {
+    dragging = null;
+  });
+
+  async function loadCameraDevices() {
+    try {
+      const response = await fetch("/api/camera/devices");
+      const data = await response.json();
+      const list = $("camDevices");
+      list.replaceChildren();
+      for (const device of data.devices || []) {
+        const option = document.createElement("option");
+        option.value = device.id;
+        option.label = device.name ? `${device.name} (${device.id})` : device.id;
+        list.append(option);
+      }
+    } catch {
+      /* senza elenco resta il campo libero */
+    }
+  }
+
   // ------------------------------------------------------------------- eventi
 
   // Eta' del dato: aggiornata una volta al secondo, senza aspettare eventi.
@@ -927,26 +1877,93 @@
     const seconds = (Date.now() - lastReadingAt) / 1000;
     ui.age.textContent = seconds < 1.5 ? "ora" : `${seconds.toFixed(0)} s fa`;
     if (seconds > 4 && state === "live") setState("waiting");
+    renderReference();
   }, 1000);
 
   const source = new EventSource("/events");
 
   source.addEventListener("status", (event) => {
     const data = JSON.parse(event.data);
-    ui.port.textContent = data.port || "—";
-    ui.frames.textContent = data.frames ?? 0;
-
-    setState(data.state === "live" ? "live" : data.state,
-             data.error ? escapeHtml(data.error) : undefined);
-
+    sources.serial.snapshot = data;
+    if (data.state) sources.serial.state = data.state;
+    if (data.enabled !== undefined) sources.serial.enabled = data.enabled;
+    if (data.reading) {
+      sources.serial.reading = { ...data.reading, source: "serial" };
+      sources.serial.at = Date.now();
+    }
+    if (data.sources) applySourcesSnapshot(data.sources);
     if (data.config) applyConfig(data.config);
     if (data.output) renderOutputStatus(data.output);
-    if (data.reading) renderReading(data.reading);
+
+    renderSourceCards();
+    renderMeta();
+    if (sources.effective === "serial") {
+      setState(data.state === "live" ? "live" : data.state,
+               data.error ? escapeHtml(data.error) : undefined);
+      if (data.state === "off") clearReadout();
+      else if (data.reading) renderReading({ ...data.reading, source: "serial" });
+    }
+  });
+
+  source.addEventListener("camera", (event) => {
+    const data = JSON.parse(event.data);
+    sources.camera.snapshot = data;
+    if (data.state) sources.camera.state = data.state;
+    if (data.enabled !== undefined) sources.camera.enabled = data.enabled;
+
+    if (data.sources) applySourcesSnapshot(data.sources);
+    renderSourceCards();
+    renderMeta();
+    drawOverlay();
+
+    if (sources.effective === "camera") {
+      setState(data.state, data.error ? escapeHtml(data.error) : undefined);
+    }
   });
 
   source.addEventListener("reading", (event) => {
-    if (state !== "live") setState("live");
-    renderReading(JSON.parse(event.data));
+    const data = JSON.parse(event.data);
+    const kind = data.source === "camera" ? "camera" : "serial";
+
+    sources[kind].reading = data;
+    sources[kind].at = Date.now();
+
+    if (kind === "camera") {
+      sources.camera.snapshot = {
+        ...sources.camera.snapshot,
+        reading: {
+          text: data.text,
+          value: data.value,
+          decimals: data.decimals,
+          scale: data.scale,
+          confidence: data.confidence,
+          accepted: data.used !== false,
+          reason: data.used === false ? "scartata: discorda dal riferimento" : null,
+          glyphs: data.glyphs || [],
+        },
+      };
+      drawOverlay();
+    }
+
+    renderSourceCards();
+
+    // Va in uscita tutto cio' che il server ha accettato: le letture veloci
+    // fra un campione e l'altro e i campioni esatti del riferimento.
+    if (data.used) {
+      lastUsed = data;
+      setState("live");
+      renderReading(data);
+      renderMeta();
+    }
+
+    renderReference();
+  });
+
+  source.addEventListener("sources", (event) => {
+    const data = JSON.parse(event.data);
+    applySourcesSnapshot(data);
+    if (data.config) applyConfig(data.config);
+    if (data.output) renderOutputStatus(data.output);
   });
 
   source.addEventListener("config", (event) => {
@@ -989,6 +2006,43 @@
   out.apply.addEventListener("click", () => postConfig(true));
   out.refresh.addEventListener("click", loadMidiPorts);
 
+  src.serialEnabled.addEventListener("change", () => {
+    sources.serial.enabled = src.serialEnabled.checked;
+    renderSourceCards();
+    postConfig(true);
+  });
+
+  src.cameraEnabled.addEventListener("change", () => {
+    sources.camera.enabled = src.cameraEnabled.checked;
+    renderSourceCards();
+    postConfig(true, "camera");
+  });
+
+  for (const radio of [src.pickSerial, src.pickCamera]) {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      sources.active = radio.value;
+      refreshActive();
+      postConfig(true);
+    });
+  }
+
+  src.fallbackEnabled.addEventListener("change", () => {
+    sources.fallback = src.fallbackEnabled.checked;
+    postConfig(true);
+  });
+
+  src.fuseEnabled.addEventListener("change", () => {
+    sources.fuse = src.fuseEnabled.checked;
+    renderReference();
+    postConfig(true);
+  });
+
+  src.camApply.addEventListener("click", () => postConfig(true, "camera"));
+  src.camSettings.addEventListener("toggle", () => {
+    if (src.camSettings.open) loadCameraDevices();
+  });
+
   for (const field of configFields()) {
     field.addEventListener("keydown", (event) => {
       if (event.key === "Enter") postConfig(true);
@@ -1005,7 +2059,9 @@
 
   buildTicks();
   updateGauge();
+  renderSourceCards();
   loadMidiPorts();
+  loadCameraDevices();
   fetch("/api/config")
     .then((response) => response.json())
     .then((cfg) => applyConfig(cfg))

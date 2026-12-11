@@ -8,13 +8,17 @@ Produce una cartella autosufficiente e il suo ZIP:
         LEGGIMI.txt
         ex540/             il programma
         static/            la dashboard
-        libs/              pyserial, python-rtmidi
+        libs/              pyserial, python-rtmidi (+ opencv con --with-camera)
         python/            Python embedded (nessuna installazione)
 
 Non serve Python sul PC di destinazione, ne' permessi di amministratore.
 
 Uso:
     python3 tools/build_windows_portable.py
+    python3 tools/build_windows_portable.py --with-camera
+
+``--with-camera`` aggiunge opencv-python-headless e numpy (altri ~90 MB):
+serve solo per leggere il display del multimetro con una webcam.
 
 I download finiscono in build/ e restano in cache fra un'esecuzione e l'altra.
 """
@@ -97,6 +101,14 @@ ACCESSO DALLA RETE
 
   La dashboard non ha password: usala su una rete fidata.
 
+TELECAMERA (solo con la versione costruita con --with-camera)
+  - Collega la webcam, meglio se fissata e perpendicolare al display
+  - Nella dashboard, scheda "Telecamera", accendi l'interruttore
+  - Trascina il riquadro giallo sull'area delle cifre del display
+  - Il valore letto compare accanto all'anteprima, con l'affidabilita'
+  - Se le cifre vengono lette male, regola "polarita'", "affidabilita'
+    minima" e, se serve, la soglia nelle impostazioni della telecamera
+
 INVIO OSC / MIDI
   Il pannello in basso invia il valore normalizzato 0.0 - 1.0.
   - OSC: datagramma UDP all'IP e alla porta indicati
@@ -134,8 +146,17 @@ def download(url: str, destination: Path) -> Path:
     return destination
 
 
-def pypi_wheel(package: str, version: str | None, python_tag: str | None = None) -> str:
-    """URL della wheel: la piu' specifica disponibile per la piattaforma."""
+def pypi_wheel(
+    package: str,
+    version: str | None,
+    python_tag: str | None = None,
+    pattern: str | None = None,
+) -> str:
+    """URL della wheel: la piu' specifica disponibile per la piattaforma.
+
+    Con ``pattern`` si cerca una sottostringa nel nome del file, per le wheel
+    che non dichiarano il tag cpXYY (opencv usa ``abi3``).
+    """
     with urllib.request.urlopen(
         f"https://pypi.org/pypi/{package}/json", timeout=60
     ) as response:
@@ -151,7 +172,11 @@ def pypi_wheel(package: str, version: str | None, python_tag: str | None = None)
                 u for u in json.load(response)["urls"] if u["filename"].endswith(".whl")
             ]
 
-    if python_tag is None:
+    if pattern is not None:
+        for url in candidates:
+            if pattern in url["filename"]:
+                return url["url"]
+    elif python_tag is None:
         for url in candidates:
             if "py3-none-any" in url["filename"] or "py2.py3-none-any" in url["filename"]:
                 return url["url"]
@@ -179,7 +204,7 @@ def unpack_into_wheel_dir(wheel: Path, destination: Path) -> list[str]:
     return extracted
 
 
-def build(clean: bool) -> int:
+def build(clean: bool, with_camera: bool = False) -> int:
     bundle = DIST / BUNDLE_NAME
     if clean and bundle.exists():
         shutil.rmtree(bundle)
@@ -214,6 +239,21 @@ def build(clean: bool) -> int:
     unpack_into_wheel_dir(rtmidi, libs)
     info("python-rtmidi installato in libs/ (MIDI)")
 
+    if with_camera:
+        numpy = download(
+            pypi_wheel("numpy", None, PYTHON_TAG),
+            BUILD / f"numpy-{PYTHON_TAG}-win_amd64.whl",
+        )
+        unpack_into_wheel_dir(numpy, libs)
+        info("numpy installato in libs/ (telecamera)")
+
+        opencv = download(
+            pypi_wheel("opencv-python-headless", None, pattern="win_amd64"),
+            BUILD / "opencv_python_headless-win_amd64.whl",
+        )
+        unpack_into_wheel_dir(opencv, libs)
+        info("opencv installato in libs/ (telecamera)")
+
     # ------------------------------------------------------- percorso di ricerca
     # Con un file ._pth presente Python gira in modalita' isolata: sys.path e'
     # esattamente quello elencato qui, quindi vanno dichiarati tutti i percorsi.
@@ -236,7 +276,7 @@ def build(clean: bool) -> int:
     (bundle / "LEGGIMI.txt").write_text(LEGGIMI.replace("\n", "\r\n"), encoding="utf-8")
 
     # ------------------------------------------------------------------- verifica
-    problems = verify(bundle, python_dir)
+    problems = verify(bundle, python_dir, with_camera)
     if problems:
         for problem in problems:
             print(f"  ERRORE  {problem}")
@@ -259,7 +299,7 @@ def build(clean: bool) -> int:
     return 0
 
 
-def verify(bundle: Path, python_dir: Path) -> list[str]:
+def verify(bundle: Path, python_dir: Path, with_camera: bool = False) -> list[str]:
     problems: list[str] = []
 
     required = [
@@ -280,6 +320,14 @@ def verify(bundle: Path, python_dir: Path) -> list[str]:
         problems.append("manca il backend MIDI (_rtmidi*.pyd)")
     elif "cp312" not in midi[0].name or "win_amd64" not in midi[0].name:
         problems.append(f"backend MIDI non adatto: {midi[0].name}")
+
+    if with_camera:
+        # numpy e opencv: senza le due estensioni compilate la telecamera non
+        # parte e il motivo sarebbe poco leggibile a runtime.
+        if not (bundle / "libs" / "numpy" / "__init__.py").exists():
+            problems.append("manca numpy (richiesto dalla telecamera)")
+        if not list((bundle / "libs" / "cv2").glob("*.pyd")):
+            problems.append("manca il backend video di opencv (cv2*.pyd)")
 
     # i moduli della stdlib che usiamo devono stare nel pythonXY.zip.
     # La distribuzione embedded contiene solo file .pyc compilati.
@@ -329,12 +377,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-clean", action="store_true",
                         help="non ricreare la cartella da zero")
+    parser.add_argument("--with-camera", action="store_true",
+                        help="includi opencv e numpy per la lettura del display via webcam")
     args = parser.parse_args(argv)
 
     if sys.platform.startswith("win"):
         print("  nota: lo script funziona anche su Windows, ma il risultato")
         print("        e' identico: e' solo assemblaggio di file.")
-    return build(clean=not args.no_clean)
+    return build(clean=not args.no_clean, with_camera=args.with_camera)
 
 
 if __name__ == "__main__":

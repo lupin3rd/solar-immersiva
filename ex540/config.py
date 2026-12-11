@@ -18,9 +18,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .vision import INVERT_AUTO, INVERT_MODES
+
 log = logging.getLogger(__name__)
 
 MODES = ("off", "osc", "midi")
+
+#: Le due sorgenti di misura, indipendenti e abilitabili separatamente.
+SOURCES = ("serial", "camera")
+
+#: Backend di acquisizione video: "auto" sceglie opencv se c'e', poi ffmpeg.
+CAMERA_BACKENDS = ("auto", "opencv", "ffmpeg")
 
 
 class ConfigError(ValueError):
@@ -47,6 +55,17 @@ def _as_int(raw: Any, name: str) -> int:
 
 def _as_text(raw: Any, name: str) -> str:
     return str(raw if raw is not None else "").strip()
+
+
+def _as_bool(raw: Any, name: str) -> bool:
+    if isinstance(raw, bool):
+        return raw
+    text = _as_text(raw, name).lower()
+    if text in ("1", "true", "on", "si", "si'", "yes"):
+        return True
+    if text in ("0", "false", "off", "no", ""):
+        return False
+    raise ConfigError(f"{name}: atteso true o false")
 
 
 @dataclass
@@ -157,21 +176,218 @@ class Limits:
 
 
 @dataclass
+class Roi:
+    """Regione di interesse normalizzata (0..1) sul fotogramma della webcam."""
+
+    x: float = 0.22
+    y: float = 0.34
+    w: float = 0.56
+    h: float = 0.24
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "Roi":
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise ConfigError("sources.camera.roi: atteso un oggetto")
+        roi = cls(
+            x=_as_float(raw.get("x", cls.x), "sources.camera.roi.x"),
+            y=_as_float(raw.get("y", cls.y), "sources.camera.roi.y"),
+            w=_as_float(raw.get("w", cls.w), "sources.camera.roi.w"),
+            h=_as_float(raw.get("h", cls.h), "sources.camera.roi.h"),
+        )
+        if not (0.0 <= roi.x < 1.0 and 0.0 <= roi.y < 1.0):
+            raise ConfigError("sources.camera.roi: x e y devono stare fra 0 e 1")
+        if not (0.01 <= roi.w <= 1.0 and 0.01 <= roi.h <= 1.0):
+            raise ConfigError("sources.camera.roi: larghezza e altezza fuori intervallo")
+        if roi.x + roi.w > 1.0001 or roi.y + roi.h > 1.0001:
+            raise ConfigError("sources.camera.roi: la regione esce dal fotogramma")
+        return roi
+
+    def to_dict(self) -> dict:
+        return {"x": self.x, "y": self.y, "w": self.w, "h": self.h}
+
+    def as_tuple(self) -> tuple[float, float, float, float]:
+        return (self.x, self.y, self.w, self.h)
+
+
+@dataclass
+class SerialSource:
+    """Sorgente seriale: il ricevitore RF in dotazione al multimetro."""
+
+    enabled: bool = True
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "SerialSource":
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise ConfigError("sources.serial: atteso un oggetto")
+        return cls(enabled=_as_bool(raw.get("enabled", cls.enabled), "sources.serial.enabled"))
+
+    def to_dict(self) -> dict:
+        return {"enabled": self.enabled}
+
+
+@dataclass
+class CameraSource:
+    """Sorgente video: webcam puntata sul display del multimetro."""
+
+    enabled: bool = False
+    backend: str = "auto"
+    device: str = ""
+    width: int = 640
+    height: int = 480
+    fps: float = 10.0
+    roi: Roi = field(default_factory=Roi)
+    threshold: int = 0
+    invert: str = INVERT_AUTO
+    min_confidence: float = 0.55
+    unit: str = "V DC"
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "CameraSource":
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise ConfigError("sources.camera: atteso un oggetto")
+        camera = cls(
+            enabled=_as_bool(raw.get("enabled", cls.enabled), "sources.camera.enabled"),
+            backend=_as_text(raw.get("backend", cls.backend), "sources.camera.backend").lower(),
+            device=_as_text(raw.get("device", cls.device), "sources.camera.device"),
+            width=_as_int(raw.get("width", cls.width), "sources.camera.width"),
+            height=_as_int(raw.get("height", cls.height), "sources.camera.height"),
+            fps=_as_float(raw.get("fps", cls.fps), "sources.camera.fps"),
+            roi=Roi.from_dict(raw.get("roi")),
+            threshold=_as_int(raw.get("threshold", cls.threshold), "sources.camera.threshold"),
+            invert=_as_text(raw.get("invert", cls.invert), "sources.camera.invert").lower(),
+            min_confidence=_as_float(
+                raw.get("min_confidence", cls.min_confidence), "sources.camera.min_confidence"
+            ),
+            unit=_as_text(raw.get("unit", cls.unit), "sources.camera.unit"),
+        )
+        if camera.backend not in CAMERA_BACKENDS:
+            raise ConfigError(
+                f"sources.camera.backend deve essere uno fra: {', '.join(CAMERA_BACKENDS)}"
+            )
+        if not 64 <= camera.width <= 3840 or not 48 <= camera.height <= 2160:
+            raise ConfigError("sources.camera: risoluzione fuori intervallo (64..3840 x 48..2160)")
+        if not 0.5 <= camera.fps <= 30:
+            raise ConfigError("sources.camera.fps deve stare fra 0.5 e 30")
+        if not 0 <= camera.threshold <= 255:
+            raise ConfigError("sources.camera.threshold deve stare fra 0 (auto) e 255")
+        if camera.invert not in INVERT_MODES:
+            raise ConfigError(
+                f"sources.camera.invert deve essere uno fra: {', '.join(INVERT_MODES)}"
+            )
+        if not 0.0 <= camera.min_confidence <= 1.0:
+            raise ConfigError("sources.camera.min_confidence deve stare fra 0 e 1")
+        if len(camera.unit) > 16:
+            raise ConfigError("sources.camera.unit: massimo 16 caratteri")
+        return camera
+
+    def to_dict(self) -> dict:
+        return {
+            "enabled": self.enabled,
+            "backend": self.backend,
+            "device": self.device,
+            "width": self.width,
+            "height": self.height,
+            "fps": self.fps,
+            "roi": self.roi.to_dict(),
+            "threshold": self.threshold,
+            "invert": self.invert,
+            "min_confidence": self.min_confidence,
+            "unit": self.unit,
+        }
+
+
+@dataclass
+class SourcesConfig:
+    """Quali sorgenti sono attive e quale alimenta lancetta e uscita OSC/MIDI."""
+
+    active: str = "serial"
+    #: Se la sorgente attiva tace, si usa l'altra (purche' accesa e fresca).
+    fallback: bool = True
+    #: Dopo quanti secondi senza letture la sorgente attiva e' considerata muta.
+    fallback_after: float = 2.5
+    #: Fusione: l'altra sorgente fa da riferimento. Le sue letture valgono
+    #: sempre, quelle della sorgente attiva riempiono gli intervalli e vengono
+    #: accettate solo se non stridono con il riferimento.
+    fuse: bool = True
+    #: Scarto massimo, in frazione del riferimento, fra le due letture.
+    match_tolerance: float = 0.5
+    #: Corregge da solo un punto decimale perso dalla telecamera, usando il
+    #: riferimento come verita'.
+    auto_scale: bool = True
+    serial: SerialSource = field(default_factory=SerialSource)
+    camera: CameraSource = field(default_factory=CameraSource)
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "SourcesConfig":
+        if raw is None:
+            return cls()
+        if not isinstance(raw, dict):
+            raise ConfigError("sources: atteso un oggetto")
+        active = _as_text(raw.get("active", cls.active), "sources.active").lower()
+        if active not in SOURCES:
+            raise ConfigError(f"sources.active deve essere uno fra: {', '.join(SOURCES)}")
+
+        sources = cls(
+            active=active,
+            fallback=_as_bool(raw.get("fallback", cls.fallback), "sources.fallback"),
+            fallback_after=_as_float(
+                raw.get("fallback_after", cls.fallback_after), "sources.fallback_after"
+            ),
+            fuse=_as_bool(raw.get("fuse", cls.fuse), "sources.fuse"),
+            match_tolerance=_as_float(
+                raw.get("match_tolerance", cls.match_tolerance), "sources.match_tolerance"
+            ),
+            auto_scale=_as_bool(raw.get("auto_scale", cls.auto_scale), "sources.auto_scale"),
+            serial=SerialSource.from_dict(raw.get("serial")),
+            camera=CameraSource.from_dict(raw.get("camera")),
+        )
+        if not 0.2 <= sources.fallback_after <= 60:
+            raise ConfigError("sources.fallback_after deve stare fra 0.2 e 60 secondi")
+        if not 0.0 <= sources.match_tolerance <= 5.0:
+            raise ConfigError("sources.match_tolerance deve stare fra 0 e 5 (frazione)")
+        return sources
+
+    def to_dict(self) -> dict:
+        return {
+            "active": self.active,
+            "fallback": self.fallback,
+            "fallback_after": self.fallback_after,
+            "fuse": self.fuse,
+            "match_tolerance": self.match_tolerance,
+            "auto_scale": self.auto_scale,
+            "serial": self.serial.to_dict(),
+            "camera": self.camera.to_dict(),
+        }
+
+
+@dataclass
 class AppConfig:
     limits: Limits = field(default_factory=Limits)
     output: OutputConfig = field(default_factory=OutputConfig)
+    sources: SourcesConfig = field(default_factory=SourcesConfig)
 
     @classmethod
     def from_dict(cls, raw: Any) -> "AppConfig":
         if not isinstance(raw, dict):
-            raise ConfigError("atteso un oggetto JSON con 'limits' e 'output'")
+            raise ConfigError("atteso un oggetto JSON con 'limits', 'output' e 'sources'")
         return cls(
             limits=Limits.from_dict(raw.get("limits")),
             output=OutputConfig.from_dict(raw.get("output")),
+            sources=SourcesConfig.from_dict(raw.get("sources")),
         )
 
     def to_dict(self) -> dict:
-        return {"limits": self.limits.to_dict(), "output": self.output.to_dict()}
+        return {
+            "limits": self.limits.to_dict(),
+            "output": self.output.to_dict(),
+            "sources": self.sources.to_dict(),
+        }
 
 
 class ConfigStore:
@@ -224,6 +440,10 @@ class ConfigStore:
     def limits(self) -> Limits:
         with self._lock:
             return self._config.limits
+
+    def sources(self) -> SourcesConfig:
+        with self._lock:
+            return self._config.sources
 
     def to_dict(self) -> dict:
         with self._lock:

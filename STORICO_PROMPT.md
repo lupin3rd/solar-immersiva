@@ -9,6 +9,9 @@ corretta. Il testo dentro i blocchi è copiato così com'è stato scritto.
 Sessione: **06/12/2026** — da analisi di fattibilità a applicazione completa
 (dashboard web, pannello con lancetta, invio OSC/MIDI, bundle portable Windows).
 
+Sessione: **09/12/2026** — seconda sorgente di misura: webcam puntata sul
+display del multimetro con riconoscimento a 7 segmenti.
+
 ---
 
 ## 1
@@ -49,4 +52,30 @@ ottimo, mi piace, ora aggiungiamo sotto questi due pannelli, un pannello che mi 
 
 ```
 metti in file di testo i prompt in input che ti ho dato; mi servono come storico.
+```
+
+## 6
+
+*Seconda sorgente di misura: telecamera sul display, affiancata alla seriale.*
+
+```
+ho attaccato una webcam USB, la voglio usare per inquadrare il display del multimetro e riconoscere i valori in tempo reale, in questo modo ho due metodi paralleli per rilevare le misure, voglio poter abilitarli e disabilitarli facilmente dalla gui.
+```
+
+## 7
+
+*Rete di sicurezza fra le due sorgenti: se la webcam viene meno, vale il dato
+del ricevitore RF.*
+
+```
+vorrei comunque avere la possibilità che i valori vengano letti da entrambi, cioè se la webcam viene meno continuiamo a tenere per buono il valore attraverso l'apparato
+```
+
+## 8
+
+*Fusione delle due letture: telecamera reattiva, apparato come riferimento
+sempre presente.*
+
+```
+in realtà io credo che i valori che sono più immediati saranno quelli della webcam, quindi direi di avere sotto sempre il riferimento dell'apparato ma per migliorare la reattività userei la webcam per prendere i valori con tempi più rapidi, pensiamo ad una soluzione in cui le due letture possono convivere ed aiutarsi l'un l'altra per essere più veloci e precisi
 ```
