@@ -105,6 +105,8 @@ TELECAMERA (solo con la versione costruita con --with-camera)
   - Collega la webcam, meglio se fissata e perpendicolare al display
   - Nella dashboard, scheda "Telecamera", accendi l'interruttore
   - Trascina il riquadro giallo sull'area delle cifre del display
+  - Campi "dispositivo": vuoto = prima webcam, oppure 0, 1, 2...
+    (se il PC ha la webcam integrata, quella esterna puo' essere 1)
   - Il valore letto compare accanto all'anteprima, con l'affidabilita'
   - Se le cifre vengono lette male, regola "polarita'", "affidabilita'
     minima" e, se serve, la soglia nelle impostazioni della telecamera
@@ -120,6 +122,12 @@ CONFIGURAZIONE
   Le impostazioni vengono salvate in ex540-config.json, accanto ad avvia.bat.
   Puoi modificarlo a mano quando il programma e' spento, oppure dalla
   dashboard quando e' acceso.
+
+  Se copi un ex540-config.json creato su Linux, prima di avviare correggi
+  in sources.camera:
+    - "device": "" (prima webcam) oppure 0, 1, 2...
+    - "backend": "auto" (oppure "opencv")
+    - "hardware": tutti null (i valori dipendono dal driver della webcam)
 
 ALTRE OPZIONI
   Apri un terminale in questa cartella e usa:
@@ -239,12 +247,16 @@ def build(clean: bool, with_camera: bool = False) -> int:
     unpack_into_wheel_dir(rtmidi, libs)
     info("python-rtmidi installato in libs/ (MIDI)")
 
+    # La wheel di numpy porta con se' il runtime C++ di Visual Studio
+    # (rinominato da delvewheel): lo si riusa come MSVCP140.dll, altrimenti
+    # il backend MIDI non si carica su un Windows senza ridistribuibile VC++.
+    numpy_wheel = download(
+        pypi_wheel("numpy", None, PYTHON_TAG),
+        BUILD / f"numpy-{PYTHON_TAG}-win_amd64.whl",
+    )
+
     if with_camera:
-        numpy = download(
-            pypi_wheel("numpy", None, PYTHON_TAG),
-            BUILD / f"numpy-{PYTHON_TAG}-win_amd64.whl",
-        )
-        unpack_into_wheel_dir(numpy, libs)
+        unpack_into_wheel_dir(numpy_wheel, libs)
         info("numpy installato in libs/ (telecamera)")
 
         opencv = download(
@@ -253,6 +265,9 @@ def build(clean: bool, with_camera: bool = False) -> int:
         )
         unpack_into_wheel_dir(opencv, libs)
         info("opencv installato in libs/ (telecamera)")
+
+    install_msvc_runtime(bundle, numpy_wheel)
+    info("runtime MSVCP140 aggiunto (MIDI senza ridistribuibile VC++)")
 
     # ------------------------------------------------------- percorso di ricerca
     # Con un file ._pth presente Python gira in modalita' isolata: sys.path e'
@@ -299,6 +314,33 @@ def build(clean: bool, with_camera: bool = False) -> int:
     return 0
 
 
+def install_msvc_runtime(bundle: Path, numpy_wheel: Path) -> None:
+    """Aggiunge MSVCP140.dll accanto a python.exe e al backend MIDI.
+
+    La copia arriva dalla wheel numpy (delvewheel la rinomina con un hash):
+    cosi' il pacchetto non dipende dal ridistribuibile Visual C++ installato
+    sul PC di destinazione. Il runtime e' ridistribuibile con l'applicazione.
+    """
+    with zipfile.ZipFile(numpy_wheel) as archive:
+        member = next(
+            (
+                name
+                for name in archive.namelist()
+                if name.startswith("numpy.libs/msvcp140-") and name.endswith(".dll")
+            ),
+            None,
+        )
+        if member is None:
+            raise SystemExit("la wheel numpy non contiene msvcp140: aggiorna il builder")
+        data = archive.read(member)
+
+    for destination in (
+        bundle / "python" / "MSVCP140.dll",
+        bundle / "libs" / "rtmidi" / "MSVCP140.dll",
+    ):
+        destination.write_bytes(data)
+
+
 def verify(bundle: Path, python_dir: Path, with_camera: bool = False) -> list[str]:
     problems: list[str] = []
 
@@ -320,6 +362,10 @@ def verify(bundle: Path, python_dir: Path, with_camera: bool = False) -> list[st
         problems.append("manca il backend MIDI (_rtmidi*.pyd)")
     elif "cp312" not in midi[0].name or "win_amd64" not in midi[0].name:
         problems.append(f"backend MIDI non adatto: {midi[0].name}")
+
+    # il runtime C++ serve a _rtmidi*.pyd: non e' incluso nel Python embedded.
+    if not (bundle / "python" / "MSVCP140.dll").exists():
+        problems.append("manca MSVCP140.dll (richiesto dal backend MIDI)")
 
     if with_camera:
         # numpy e opencv: senza le due estensioni compilate la telecamera non

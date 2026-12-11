@@ -367,7 +367,9 @@ python3 tools/build_windows_portable.py --with-camera   # + opencv, ~90 MB
 ```
 
 Produce `dist/ex540-portable-win64.zip` (~11 MB, ~100 MB con `--with-camera`)
-contenente Python 3.12 embedded, `pyserial`, `python-rtmidi` e il programma:
+contenente Python 3.12 embedded, `pyserial`, `python-rtmidi`, il runtime
+`MSVCP140.dll` (il MIDI funziona senza ridistribuibile Visual C++) e il
+programma:
 
 ```
 ex540-portable-win64/
