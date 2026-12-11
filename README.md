@@ -334,7 +334,9 @@ tests/
   test_config.py  test_output.py
   vision_fixtures.py   display a 7 segmenti sintetici per i test
 tools/
-  build_windows_portable.py
+  build_windows_portable.py   bundle Windows (Python embedded)
+  build_linux_portable.py     bundle Linux (PyInstaller)
+  linux_entry.py              punto d'ingresso del bundle Linux
 ```
 
 `protocol.py` e `vision.py` non toccano l'hardware, `reader.py` e `camera.py`
@@ -349,10 +351,11 @@ rifiutare), quindi i test girano anche senza webcam.
 python3 -m unittest discover -s tests -v
 ```
 
-84 test. Quelli sul protocollo usano frame realmente catturati dal ricevitore,
-quelli sul riconoscimento usano display a 7 segmenti disegnati al volo e
-sporcati con rumore e sfocatura, quelli sull'invio verificano la codifica OSC
-byte per byte e la consegna reale di un datagramma su un socket UDP locale.
+La suite copre: i test sul protocollo usano frame realmente catturati dal
+ricevitore, quelli sul riconoscimento usano display a 7 segmenti disegnati al
+volo e sporcati con rumore e sfocatura, quelli sull'invio verificano la
+codifica OSC byte per byte e la consegna reale di un datagramma su un socket
+UDP locale.
 
 ## Versione portable per Windows
 
@@ -384,6 +387,56 @@ anche `numpy` e il backend video di opencv.
 
 La versione di Python è fissata alla 3.12 perché è l'ultima serie per cui
 esistono wheel precompilate di `python-rtmidi` per Windows.
+
+## Versione portable per Linux
+
+Con PyInstaller si ottiene una cartella autosufficiente (runtime Python
+incluso, nessun `pip` sul target) e il suo `tar.gz`:
+
+```bash
+.venv/bin/pip install pyinstaller
+python3 tools/build_linux_portable.py
+
+# telecamera senza ffmpeg di sistema (~120 MB finali)
+.venv/bin/pip install opencv-python-headless
+python3 tools/build_linux_portable.py --with-camera
+
+# uscita MIDI inclusa
+.venv/bin/pip install python-rtmidi
+python3 tools/build_linux_portable.py --with-midi
+```
+
+Produce:
+
+```
+dist/ex540-portable-linux-x86_64/
+  avvia.sh          avvio
+  LEGGIMI.txt
+  ex540/            programma + runtime Python
+dist/ex540-portable-linux-x86_64.tar.gz     (~9 MB, ~120 MB con opencv)
+```
+
+Sulla macchina di destinazione:
+
+```bash
+tar xzf ex540-portable-linux-x86_64.tar.gz
+cd ex540-portable-linux-x86_64
+./avvia.sh
+# oppure:  PORT=8099 ./avvia.sh --camera /dev/video2
+```
+
+Note importanti:
+
+- il bundle è legato all'**architettura** e alla **glibc** della macchina di
+  build (qui x86_64, glibc ≥ 2.38). Per target più vecchi (es. Ubuntu 22.04,
+  glibc 2.35) va costruito su quella distribuzione o in un container con una
+  base più vecchia;
+- sul target serve `ffmpeg` nel `PATH` se non si è costruito con
+  `--with-camera`;
+- per la seriale l'utente deve stare nel gruppo `dialout`/`plugdev`;
+- `ex540-config.json` viene creato accanto ad `avvia.sh`; se ne hai già uno
+  (limiti, ROI, correzioni immagine, uscita), copialo lì prima di avviare;
+- la dashboard senza password va tenuta su una rete fidata.
 
 ## Servizio systemd (opzionale)
 

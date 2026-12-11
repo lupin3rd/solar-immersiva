@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,7 +23,16 @@ from .sources import SourceHub
 
 log = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+def _static_dir() -> Path:
+    """Cartella della dashboard: accanto al pacchetto o dentro il bundle."""
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled is not None:
+        return Path(bundled) / "static"
+    return Path(__file__).resolve().parent.parent / "static"
+
+
+STATIC_DIR = _static_dir()
 INDEX_FILE = STATIC_DIR / "index.html"
 
 #: Invio di un commento SSE se non ci sono eventi per questo tempo.
