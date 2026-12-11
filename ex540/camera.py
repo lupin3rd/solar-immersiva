@@ -302,18 +302,23 @@ class OpenCvSession:
 
 
 def open_session(source: CameraSource):
-    """Apre il backend richiesto (o il primo disponibile) e restituisce la sessione."""
+    """Apre il backend richiesto (o il primo disponibile) e restituisce la sessione.
+
+    Se il backend preferito non e' disponibile su questa macchina si prova
+    l'altro: un config portato da un altro computer (per esempio con
+    ``backend: ffmpeg``) deve continuare a funzionare con il bundle che
+    include opencv, e viceversa.
+    """
     preference = source.backend
-    if preference == "ffmpeg":
-        if not FfmpegSession.available():
-            raise VideoError("ffmpeg non trovato nel PATH")
-        return FfmpegSession(source).open()
-    if preference == "opencv":
-        if not OpenCvSession.available():
-            raise VideoError(
-                "opencv non disponibile: installa opencv-python-headless"
-            )
+    if preference == "opencv" and OpenCvSession.available():
         return OpenCvSession(source).open()
+    if preference == "ffmpeg" and FfmpegSession.available():
+        return FfmpegSession(source).open()
+    if preference != "auto":
+        log.warning(
+            "backend %s non disponibile su questa macchina, provo l'altro",
+            preference,
+        )
 
     if OpenCvSession.available():
         return OpenCvSession(source).open()

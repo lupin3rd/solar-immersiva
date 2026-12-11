@@ -13,6 +13,8 @@ from ex540.camera import (
     STATE_WAITING,
     CameraCapture,
     OpenCvSession,
+    VideoError,
+    open_session,
 )
 from ex540.config import ConfigStore, Roi
 from ex540.vision import Frame, recognize
@@ -323,6 +325,37 @@ class HardwareTest(unittest.TestCase):
         before = CameraCapture._capture_fingerprint(source)
         source.hardware.gain = 42
         self.assertNotEqual(before, CameraCapture._capture_fingerprint(source))
+
+
+class BackendFallbackTest(unittest.TestCase):
+    """Un config portato da un'altra macchina non deve rompere la telecamera."""
+
+    def test_preferred_backend_falls_back_when_missing(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.backend = "ffmpeg"
+        with mock.patch("ex540.camera.FfmpegSession.available", return_value=False), \
+             mock.patch("ex540.camera.OpenCvSession.available", return_value=True), \
+             mock.patch("ex540.camera.OpenCvSession.open", return_value="opencv"):
+            self.assertEqual(open_session(source), "opencv")
+
+    def test_opencv_preferred_falls_back_to_ffmpeg(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.backend = "opencv"
+        with mock.patch("ex540.camera.OpenCvSession.available", return_value=False), \
+             mock.patch("ex540.camera.FfmpegSession.available", return_value=True), \
+             mock.patch("ex540.camera.FfmpegSession.open", return_value="ffmpeg"):
+            self.assertEqual(open_session(source), "ffmpeg")
+
+    def test_no_backend_available(self) -> None:
+        store = ConfigStore(None)
+        source = store.get().sources.camera
+        source.backend = "auto"
+        with mock.patch("ex540.camera.OpenCvSession.available", return_value=False), \
+             mock.patch("ex540.camera.FfmpegSession.available", return_value=False):
+            with self.assertRaises(VideoError):
+                open_session(source)
 
 
 if __name__ == "__main__":
