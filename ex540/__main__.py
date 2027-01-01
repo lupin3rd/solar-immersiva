@@ -45,6 +45,19 @@ def local_addresses() -> list[str]:
     return [address for address in addresses if not address.startswith("127.")]
 
 
+def apply_cli_overrides(store: ConfigStore, args: argparse.Namespace) -> None:
+    """Applica gli override da riga di comando alla configurazione in memoria.
+
+    Non vengono scritti sul file: valgono per questa esecuzione. Metterli nella
+    configurazione in memoria evita che ``SourceHub.apply_config`` li sovrascriva
+    con i valori letti dal file poco dopo l'avvio.
+    """
+    if args.camera is not None:
+        store.get().sources.camera.device = args.camera
+    if args.serial is not None:
+        store.get().sources.serial.port = args.serial
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="ex540",
@@ -102,13 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     store = ConfigStore(Path(args.config))
-    if args.camera is not None:
-        # Override da riga di comando, non persistito nel file.
-        store.get().sources.camera.device = args.camera
+    apply_cli_overrides(store, args)
 
     router = OutputRouter(store=store)
     reader = Reader(
-        port=args.serial or store.get().sources.serial.port,
+        port=store.get().sources.serial.port,
         stale_after=args.stale_after,
     )
     camera = CameraCapture(store=store)

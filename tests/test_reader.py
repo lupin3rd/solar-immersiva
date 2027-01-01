@@ -6,7 +6,7 @@ import unittest
 from dataclasses import dataclass
 from unittest import mock
 
-from ex540.reader import find_port, list_serial_ports
+from ex540.reader import Reader, find_port, list_serial_ports
 
 
 @dataclass
@@ -32,6 +32,45 @@ class FindPortTest(unittest.TestCase):
     def test_nothing_connected(self) -> None:
         with mock.patch("ex540.reader.list_ports.comports", return_value=[]):
             self.assertIsNone(find_port())
+
+
+class PortChangeTest(unittest.TestCase):
+    def test_same_port_does_not_trigger_a_reopen(self) -> None:
+        reader = Reader(port="/dev/ttyUSB0")
+        generation = reader._port_generation
+        reader.set_port("/dev/ttyUSB0")
+        self.assertEqual(reader._port_generation, generation)
+
+    def test_clearing_the_port_requests_a_reopen(self) -> None:
+        """Tornare all'autodetect deve far riaprire il dispositivo."""
+        reader = Reader(port="/dev/ttyUSB0")
+        generation = reader._port_generation
+        reader.set_port("")
+        self.assertIsNone(reader._port)
+        self.assertGreater(reader._port_generation, generation)
+
+    def test_active_connection_exits_when_the_port_changes(self) -> None:
+        reader = Reader(port=None)
+        generation = reader._port_generation
+
+        class FakeConnection:
+            def __init__(self) -> None:
+                self.dtr = None
+                self.rts = None
+                self.reads = 0
+
+            def reset_input_buffer(self) -> None:
+                pass
+
+            def read(self, count: int) -> bytes:
+                self.reads += 1
+                reader.set_port("/dev/ttyUSB1")
+                return b""
+
+        connection = FakeConnection()
+        reader._serve(connection, "/dev/ttyUSB0", generation)
+        self.assertEqual(connection.reads, 1)
+        self.assertGreater(reader._port_generation, generation)
 
 
 class ListPortsTest(unittest.TestCase):

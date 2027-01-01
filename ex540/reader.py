@@ -101,6 +101,9 @@ class Reader:
         self._on_reading = on_reading
         self._enabled = enabled
         self._wake = threading.Event()
+        # Cambia a ogni modifica della porta scelta: serve a far riaprire il
+        # dispositivo anche quando si torna all'autodetect (porta vuota).
+        self._port_generation = 0
 
         self._subscribers: set[queue.Queue] = set()
         self._subscribers_lock = threading.Lock()
@@ -157,6 +160,7 @@ class Reader:
         if wanted == self._port:
             return
         self._port = wanted
+        self._port_generation += 1
         self._wake.set()
 
     def _wait(self, seconds: float) -> None:
@@ -169,8 +173,10 @@ class Reader:
                 self._set_state(STATE_OFF)
                 self._wait(0.4)
                 continue
+            generation = self._port_generation
             port = find_port(self._port)
             if port is None:
+                self.port_name = None
                 self._set_state(STATE_SEARCHING, "ricevitore USB non trovato")
                 self._wait(self._retry_delay)
                 continue
@@ -183,7 +189,7 @@ class Reader:
                 continue
 
             try:
-                self._serve(connection, port)
+                self._serve(connection, port, generation)
             except Exception as exc:  # pragma: no cover - rete di sicurezza
                 # Un errore imprevisto non deve uccidere il thread di lettura:
                 # si chiude la porta e si riprova al giro successivo.
@@ -199,7 +205,7 @@ class Reader:
                 self._set_state(STATE_SEARCHING, "porta seriale chiusa, riapro...")
                 self._wait(self._retry_delay)
 
-    def _serve(self, connection: serial.Serial, port: str) -> None:
+    def _serve(self, connection: serial.Serial, port: str, generation: int) -> None:
         # Documentato: senza DTR=1 e RTS=0 alcune unita' non trasmettono.
         # Non tutti i dispositivi espongono le linee di controllo (i pty, per
         # esempio, rifiutano l'ioctl): se il driver non le supporta si legge
@@ -220,8 +226,9 @@ class Reader:
         live = False
 
         while not self._stop.is_set() and self._enabled:
-            if self._port is not None and self._port != port:
-                # La porta e' cambiata dalla GUI: si chiude e si riapre.
+            if generation != self._port_generation:
+                # La porta e' cambiata dalla GUI (anche solo tornando
+                # all'autodetect): si chiude e si riapre.
                 return
             try:
                 chunk = connection.read(256)
