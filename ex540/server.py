@@ -13,6 +13,7 @@ import queue
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import __version__
 from .camera import CameraCapture, list_devices
@@ -108,10 +109,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - nome imposto da http.server
         path = self.path.split("?", 1)[0]
-        if path == "/api/config":
-            self._apply_config()
-        else:
+        if path != "/api/config":
             self._send_body(404, "text/plain; charset=utf-8", b"not found\n")
+            return
+        if not self._origin_allowed():
+            # Una pagina web di un altro sito non deve poter cambiare la
+            # configurazione del server sulla rete locale.
+            self.close_connection = True
+            self._send_error(403, "origine non consentita")
+            return
+        self._apply_config()
+
+    def _origin_allowed(self) -> bool:
+        """Accetta richieste senza Origin (curl, script) o same-origin."""
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host")
+        if not host:
+            return False
+        return urlparse(origin).netloc.lower() == host.lower()
 
     # ----------------------------------------------------------- configurazione
 
@@ -119,12 +136,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
+            # Senza una lunghezza valida non si sa quanti byte leggere: la
+            # connessione va chiusa per non interpretare il corpo come una
+            # richiesta successiva.
+            self.close_connection = True
             self._send_error(400, "Content-Length non valido")
             return
         if length <= 0:
             self._send_error(400, "corpo della richiesta mancante")
             return
         if length > MAX_BODY_BYTES:
+            self.close_connection = True
             self._send_error(413, "corpo della richiesta troppo grande")
             return
 
