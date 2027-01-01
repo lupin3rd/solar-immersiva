@@ -1031,7 +1031,6 @@
     hint: $("srcHint"),
     serialEnabled: $("serialEnabled"),
     serialPort: $("serialPort"),
-    serialPort: $("serialPort"),
     cameraEnabled: $("cameraEnabled"),
     pickSerial: $("pickSerial"),
     pickCamera: $("pickCamera"),
@@ -1239,9 +1238,11 @@
     const cssWidth = canvas.clientWidth || 640;
     const cssHeight = canvas.clientHeight || 84;
 
-    if (canvas.width !== Math.round(cssWidth * dpr)) {
-      canvas.width = Math.round(cssWidth * dpr);
-      canvas.height = Math.round(cssHeight * dpr);
+    const targetWidth = Math.round(cssWidth * dpr);
+    const targetHeight = Math.round(cssHeight * dpr);
+    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
     }
 
     const ctx = canvas.getContext("2d");
@@ -1421,10 +1422,12 @@
       out.midiChannel.value = String(cfg.output.midi.channel);
       out.midiControl.value = String(cfg.output.midi.control);
       setMidiSelection(cfg.output.midi.port);
+      // I limiti con cui la lancetta rimappa devono essere gli stessi che
+      // l'utente vede nei campi: mentre sta scrivendo non si sovrascrivono.
+      gauge.limitMin = cfg.limits.min;
+      gauge.limitMax = cfg.limits.max;
+      if (limitsChanged) renormalizeLastReading();
     }
-    gauge.limitMin = cfg.limits.min;
-    gauge.limitMax = cfg.limits.max;
-    if (limitsChanged) renormalizeLastReading();
     out.root.dataset.mode = cfg.output.mode;
     setOutState(cfg.output.mode);
 
@@ -1860,13 +1863,13 @@
       sources.serial.enabled = snapshot.serial.enabled;
       sources.serial.snapshot = snapshot.serial;
       if (snapshot.serial.state) sources.serial.state = snapshot.serial.state;
-      if (snapshot.serial.last) sources.serial.reading = snapshot.serial.last;
+      sources.serial.reading = snapshot.serial.last || null;
     }
     if (snapshot.camera) {
       sources.camera.enabled = snapshot.camera.enabled;
       sources.camera.snapshot = snapshot.camera;
       if (snapshot.camera.state) sources.camera.state = snapshot.camera.state;
-      if (snapshot.camera.last) sources.camera.reading = snapshot.camera.last;
+      sources.camera.reading = snapshot.camera.last || null;
     }
 
     renderSourceCards();
@@ -2194,9 +2197,11 @@
     sources[kind].at = Date.now();
 
     if (kind === "camera") {
+      const previous = (sources.camera.snapshot && sources.camera.snapshot.reading) || {};
       sources.camera.snapshot = {
         ...sources.camera.snapshot,
         reading: {
+          ...previous,
           text: data.text,
           value: data.value,
           decimals: data.decimals,
