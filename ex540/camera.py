@@ -71,11 +71,17 @@ def list_devices() -> list[dict]:
 
     devices: list[dict] = []
     for path in sorted(glob.glob("/dev/video*")):
+        base = Path("/sys/class/video4linux") / Path(path).name
+        try:
+            index = int((base / "index").read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            index = 0
+        if index != 0:
+            # I nodi con index 1 sono di metadati, non di cattura.
+            continue
         name = ""
         try:
-            name = (
-                Path("/sys/class/video4linux") / Path(path).name / "name"
-            ).read_text(encoding="utf-8", errors="replace").strip()
+            name = (base / "name").read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             pass
         devices.append({"id": path, "name": name})
@@ -487,6 +493,16 @@ class CameraCapture:
         while not self._stop.is_set():
             source = self._store.get().sources.camera
             if not source.enabled:
+                with self._lock:
+                    # Senza sorgente non si tiene in giro l'ultimo fotogramma
+                    # ne' l'ultima lettura: la GUI mostrerebbe dati vecchi.
+                    self._frame = None
+                    self._frame_at = None
+                    self._last = None
+                    self._last_at = None
+                    self._published = None
+                    self._candidate = None
+                    self._candidate_count = 0
                 self._set_state(STATE_OFF)
                 self._wait(0.5)
                 continue
@@ -501,6 +517,14 @@ class CameraCapture:
                     self._backend = session.name
                     self._device = source.device or default_device()
                     self._hardware = dict(getattr(session, "hardware", {}))
+                    # Sessione nuova: si riparte dalla stabilizzazione.
+                    self._frame = None
+                    self._frame_at = None
+                    self._last = None
+                    self._last_at = None
+                    self._published = None
+                    self._candidate = None
+                    self._candidate_count = 0
                 self._set_state(STATE_WAITING)
                 self._capture(session, generation)
             except VideoError as exc:
