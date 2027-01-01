@@ -67,6 +67,22 @@ class TestMidiValue(unittest.TestCase):
         self.assertEqual(to_midi_value(2.0), 127)
 
 
+class TestOutputConfig(unittest.TestCase):
+    def test_midi_without_a_port_reports_a_warning(self) -> None:
+        router = OutputRouter(store=store_with("midi"))
+        self.addCleanup(router.stop)
+        warning = router.apply_config()
+        self.assertIsNotNone(warning)
+        self.assertIn("porta MIDI", warning or "")
+
+    def test_osc_mode_does_not_touch_the_midi_port(self) -> None:
+        store = store_with("osc")
+        store.get().output.midi.port = "porta inesistente"
+        router = OutputRouter(store=store)
+        self.addCleanup(router.stop)
+        self.assertIsNone(router.apply_config())
+
+
 class TestOscDelivery(unittest.TestCase):
     """Verifica end-to-end su un socket UDP vero."""
 

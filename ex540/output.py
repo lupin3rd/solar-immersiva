@@ -46,18 +46,26 @@ class OscSender:
 
     def __init__(self) -> None:
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._lock = threading.Lock()
         self._target: tuple[str, int] | None = None
         self._address = ""
 
     def configure(self, target: OscTarget) -> None:
-        self._target = (target.host, target.port)
-        self._address = target.address
+        with self._lock:
+            self._target = (target.host, target.port)
+            self._address = target.address
 
     def send(self, value: float) -> None:
-        if self._target is None:
+        # Configurazione e invio arrivano da thread diversi: si prende una
+        # coppia coerente (destinazione, indirizzo) per non spedire il valore
+        # al vecchio indirizzo OSC dopo un cambio di configurazione.
+        with self._lock:
+            target = self._target
+            address = self._address
+        if target is None:
             raise RuntimeError("destinazione OSC non configurata")
-        payload = encode_osc_message(self._address, value)
-        self._socket.sendto(payload, self._target)
+        payload = encode_osc_message(address, value)
+        self._socket.sendto(payload, target)
 
     def close(self) -> None:
         try:
@@ -78,6 +86,7 @@ class MidiSender:
         self._port: str | None = None
         self._channel = 1
         self._control = 1
+        self._lock = threading.RLock()
 
     @staticmethod
     def available() -> bool:
@@ -108,50 +117,69 @@ class MidiSender:
                 pass
 
     def configure(self, target: MidiTarget) -> None:
-        self._channel = target.channel
-        self._control = target.control
-        if target.port == self._port and self._out is not None:
-            return
-        self._close()
-        self._port = target.port or None
-        if self._port is None:
-            return
+        with self._lock:
+            self._channel = target.channel
+            self._control = target.control
+            if target.port == self._port and self._out is not None:
+                return
+            self._close_locked()
+            self._port = target.port or None
+            if self._port is None:
+                return
 
-        try:
-            import rtmidi
-        except Exception:
-            raise RuntimeError(
-                "modulo MIDI non disponibile: installa python-rtmidi"
-            ) from None
+            try:
+                import rtmidi
+            except Exception:
+                raise RuntimeError(
+                    "modulo MIDI non disponibile: installa python-rtmidi"
+                ) from None
 
-        ports = self.available_ports()
-        match = next(
-            (index for index, name in enumerate(ports) if name == self._port), None
-        )
-        if match is None:
-            lowered = self._port.lower()
+            ports = self.available_ports()
             match = next(
-                (index for index, name in enumerate(ports) if lowered in name.lower()),
-                None,
+                (index for index, name in enumerate(ports) if name == self._port), None
             )
-        if match is None:
-            raise RuntimeError(
-                f"porta MIDI '{self._port}' non trovata"
-                + (f" (disponibili: {', '.join(ports)})" if ports else " (nessuna porta)")
-            )
+            if match is None:
+                lowered = self._port.lower()
+                match = next(
+                    (index for index, name in enumerate(ports) if lowered in name.lower()),
+                    None,
+                )
+            if match is None:
+                self._port = None
+                raise RuntimeError(
+                    f"porta MIDI '{self._port or target.port}' non trovata"
+                    + (f" (disponibili: {', '.join(ports)})" if ports else " (nessuna porta)")
+                )
 
-        out = rtmidi.MidiOut()
-        out.open_port(match)
-        self._out = out
-        log.info("MIDI aperto su '%s' (canale %d, CC %d)", ports[match], self._channel, self._control)
+            out = rtmidi.MidiOut()
+            try:
+                out.open_port(match)
+            except Exception:
+                try:
+                    out.delete()
+                except Exception:
+                    pass
+                self._port = None
+                raise
+            self._out = out
+            log.info(
+                "MIDI aperto su '%s' (canale %d, CC %d)",
+                ports[match], self._channel, self._control,
+            )
 
     def send(self, value: float) -> None:
-        if self._out is None:
-            raise RuntimeError("porta MIDI non configurata")
-        status = 0xB0 | (self._channel - 1)
-        self._out.send_message([status, self._control, to_midi_value(value)])
+        with self._lock:
+            if self._out is None:
+                raise RuntimeError("porta MIDI non configurata")
+            status = 0xB0 | (self._channel - 1)
+            self._out.send_message([status, self._control, to_midi_value(value)])
 
-    def _close(self) -> None:
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+            self._port = None
+
+    def _close_locked(self) -> None:
         if self._out is None:
             return
         try:
@@ -206,13 +234,23 @@ class OutputRouter:
             self._thread.join(timeout=2.0)
             self._thread = None
         self._osc.close()
-        self._midi._close()
+        self._midi.close()
 
     def apply_config(self) -> str | None:
         """(Ri)apre i sender secondo la configurazione. Ritorna un errore o None."""
         output = self._store.get().output
         self._osc.configure(output.osc)
         self._last_error = None
+        if output.mode != "midi":
+            # In modalita' OSC/off la porta MIDI non serve: non si tiene
+            # occupata e un eventuale problema MIDI non disturba l'uscita.
+            self._midi.close()
+            return None
+        if not output.midi.port:
+            self._midi.close()
+            self._last_error = "nessuna porta MIDI selezionata"
+            log.warning("MIDI non disponibile: %s", self._last_error)
+            return self._last_error
         try:
             self._midi.configure(output.midi)
         except Exception as exc:
