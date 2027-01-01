@@ -58,7 +58,9 @@ elif command -v ffmpeg >/dev/null 2>&1; then
   BACKEND="ffmpeg"
   note "openCV              assente, uso ffmpeg ($(command -v ffmpeg))"
 else
-  die "nessun backend video: installa ffmpeg oppure opencv-python-headless"
+  BACKEND="auto"
+  warn "nessun backend video (ffmpeg/opencv): la sorgente telecamera non sara' disponibile"
+  warn "per usarla installa ffmpeg oppure opencv-python-headless"
 fi
 
 # ------------------------------------------------------------------- webcam
