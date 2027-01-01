@@ -94,6 +94,8 @@ class SourceHub:
         # Livello normalizzato pubblicato: sale piano, scende subito.
         self._level: float | None = None
         self._level_at = 0.0
+        limits = store.get().limits
+        self._limits = (limits.min, limits.max)
 
         # La telecamera chiede qui se una lettura e' coerente col riferimento,
         # cosi' puo' pubblicarla subito senza aspettare la stabilizzazione.
@@ -111,13 +113,45 @@ class SourceHub:
 
     def apply_config(self) -> None:
         """Applica abilitazioni e impostazioni della telecamera a caldo."""
-        sources = self._store.get().sources
+        config = self._store.get()
+        sources = config.sources
+        limits = (config.limits.min, config.limits.max)
         self._reader.set_enabled(sources.serial.enabled)
         self._reader.set_port(sources.serial.port)
         # La telecamera rilegge da sola la configurazione: basta svegliarla.
         self._camera.apply_config()
+        with self._lock:
+            if limits != self._limits:
+                self._limits = limits
+                # Il livello ammorbidito era calcolato con i limiti vecchi: la
+                # prossima lettura deve ripartire subito dal valore vero.
+                self._level = None
+                self._level_at = 0.0
+            can_scale = (
+                sources.auto_scale
+                and sources.fuse
+                and sources.serial.enabled
+                and sources.camera.enabled
+            )
+            if not can_scale and (self._shift or self._candidate_count):
+                self._reset_scale_locked()
+            if not sources.serial.enabled:
+                self._clear_source_locked("serial")
+            if not sources.camera.enabled:
+                self._clear_source_locked("camera")
         self._effective = self.effective()
         self.publish_status()
+
+    def _reset_scale_locked(self) -> None:
+        self._shift = 0
+        self._candidate_shift = 0
+        self._candidate_count = 0
+
+    def _clear_source_locked(self, source: str) -> None:
+        """Dimentica i dati di una sorgente appena spenta."""
+        self._latest.pop(source, None)
+        self._received.pop(source, None)
+        self._used_at.pop(source, None)
 
     # ---------------------------------------------------------------- ruoli
 
@@ -126,12 +160,20 @@ class SourceHub:
         return self._store.get().sources.active
 
     def reference(self) -> str | None:
-        """La sorgente di riferimento, o ``None`` se la fusione e' spenta."""
+        """La sorgente di riferimento, o ``None`` se la fusione e' spenta.
+
+        Con entrambe le sorgenti accese il riferimento e' sempre la seriale RF:
+        e' l'unica misura esatta e con una scala affidabile. La telecamera e'
+        la sorgente veloce che riempie gli intervalli. Scegliere la seriale
+        come sorgente attiva non deve ribaltare i ruoli e far scartare la
+        misura esatta per colpa di una lettura della telecamera.
+        """
         sources = self._store.get().sources
         if not sources.fuse:
             return None
-        candidate = _other(sources.active)
-        return candidate if self._enabled(candidate) else None
+        if sources.serial.enabled and sources.camera.enabled:
+            return "serial"
+        return None
 
     def _enabled(self, source: str) -> bool:
         sources = self._store.get().sources
@@ -160,15 +202,20 @@ class SourceHub:
             # La seriale e' l'unica sorgente con una scala affidabile: serve
             # a correggere il punto decimale della telecamera.
             serial_payload = (
-                self._fresh_payload("serial", now) if sources.fuse else None
+                self._fresh_payload("serial", now)
+                if sources.fuse and sources.serial.enabled
+                else None
             )
 
         if source == reference:
-            self._track_reference_unit(payload)
+            with self._lock:
+                self._track_reference_unit(payload)
 
         if source == "camera" and serial_payload is not None:
             self._learn_scale(payload.get("value"), serial_payload)
-        payload = self._apply_shift(payload, source == "camera")
+        with self._lock:
+            shift = self._shift
+        payload = self._apply_shift(payload, source == "camera", shift)
 
         used = self._accept(source, payload, reference, reference_payload)
         level = self._ramp(payload.get("value"), now) if used else None
@@ -176,7 +223,8 @@ class SourceHub:
             **payload,
             "role": "reference" if source == reference else "fast",
             "used": used,
-            "scale": 10 ** self._shift if self._shift else 1,
+            # La correzione decimale riguarda solo la telecamera.
+            "scale": 10 ** shift if shift and source == "camera" else 1,
         }
         if level is not None:
             payload["level"] = level
@@ -195,8 +243,9 @@ class SourceHub:
 
         if used and payload.get("value") is not None:
             self._router.submit(payload["value"], level=level)
-            self._driver = source
-            self._used_at[source] = now
+            with self._lock:
+                self._driver = source
+                self._used_at[source] = now
 
         effective = self.effective()
         if effective != self._effective:
@@ -288,10 +337,13 @@ class SourceHub:
             return
 
         ratio = reference_value / value
-        if ratio <= 0:
+        if ratio <= 0 or not math.isfinite(ratio):
             return
-        decade = round(math.log10(ratio))
-        if abs(math.log10(ratio) - decade) > SCALE_TOLERANCE:
+        log_ratio = math.log10(ratio)
+        decade = round(log_ratio)
+        # Una correzione oltre le nove decadi non e' un punto decimale perso:
+        # e' una lettura completamente diversa (o un valore assurdo).
+        if abs(decade) > 9 or abs(log_ratio - decade) > SCALE_TOLERANCE:
             self._candidate_count = 0
             return
 
@@ -311,10 +363,14 @@ class SourceHub:
             else:
                 log.info("correzione decimale della telecamera rimossa")
 
-    def _apply_shift(self, payload: dict, allowed: bool) -> dict:
-        if not allowed or not self._shift or payload.get("value") is None:
+    def _apply_shift(
+        self, payload: dict, allowed: bool, shift: int | None = None
+    ) -> dict:
+        if shift is None:
+            shift = self._shift
+        if not allowed or not shift or payload.get("value") is None:
             return payload
-        factor = 10.0 ** self._shift
+        factor = 10.0 ** shift
         decimals = payload.get("decimals")
         corrected = {
             **payload,
@@ -322,7 +378,7 @@ class SourceHub:
             "value": payload["value"] * factor,
         }
         if isinstance(decimals, int):
-            corrected["decimals"] = max(0, decimals - self._shift)
+            corrected["decimals"] = max(0, decimals - shift)
         return corrected
 
     # ---------------------------------------------------------------- conferma
@@ -333,9 +389,10 @@ class SourceHub:
         reference = self.reference()
         with self._lock:
             payload = self._fresh_payload(reference, now)
+            shift = self._shift
         if payload is None:
             return False
-        corrected = value * (10.0 ** self._shift) if self._shift else value
+        corrected = value * (10.0 ** shift) if shift else value
         return not self._reference_disagrees(
             corrected, payload, self._store.get().sources.match_tolerance
         )
@@ -349,6 +406,10 @@ class SourceHub:
         payload = self._latest.get(source)
         received = self._received.get(source)
         if payload is None or received is None or payload.get("value") is None:
+            return None
+        # Una misura in overflow non e' un valore utilizzabile come riferimento
+        # ne' come lettura fresca.
+        if payload.get("overload"):
             return None
         if now - received > self._store.get().sources.fallback_after:
             return None
@@ -370,7 +431,7 @@ class SourceHub:
             return primary
         now = time.monotonic()
         with self._lock:
-            if self._fresh_payload(primary, now) is not None:
+            if self._enabled(primary) and self._fresh_payload(primary, now) is not None:
                 return primary
             backup = _other(primary)
             if self._enabled(backup) and self._fresh_payload(backup, now) is not None:
@@ -403,16 +464,19 @@ class SourceHub:
     def snapshot(self) -> dict:
         sources = self._store.get().sources
         camera = self._camera.snapshot()
-        if self._shift and isinstance(camera.get("reading"), dict):
+        with self._lock:
+            shift = self._shift
+            driver = self._driver
+        if shift and isinstance(camera.get("reading"), dict):
             # La GUI deve vedere la stessa cifra che e' stata pubblicata.
-            reading = self._apply_shift(camera["reading"], True)
-            reading["scale"] = 10 ** self._shift
+            reading = self._apply_shift(camera["reading"], True, shift)
+            reading["scale"] = 10 ** shift
             camera["reading"] = reading
         return {
             "active": sources.active,
             "effective": self.effective(),
             "reference": self.reference(),
-            "driver": self._driver,
+            "driver": driver,
             "mode": self.mode(),
             "used_sources": self.used_sources(),
             "fallback": sources.fallback,
@@ -420,7 +484,7 @@ class SourceHub:
             "fuse": sources.fuse,
             "match_tolerance": sources.match_tolerance,
             "auto_scale": sources.auto_scale,
-            "scale": 10 ** self._shift if self._shift else 1,
+            "scale": 10 ** shift if shift else 1,
             "serial": {
                 "enabled": sources.serial.enabled,
                 **self._reader.snapshot(),

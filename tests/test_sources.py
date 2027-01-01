@@ -180,6 +180,36 @@ class FusionTest(unittest.TestCase):
         self.assertFalse(last(events)["used"])
         self.assertEqual(router.values, [])
 
+    def test_overload_is_not_used_as_a_reference(self) -> None:
+        """Un OL della seriale non deve far scartare la telecamera."""
+        hub, router, events, _, _ = build("camera")
+        hub.on_serial(FakeReading(40000.0, overload=True))
+        hub.on_camera(camera_reading(1.0))
+        self.assertTrue(last(events)["used"])
+        self.assertEqual(router.values, [1.0])
+
+    def test_serial_stays_the_reference_even_when_selected_as_active(self) -> None:
+        """Scegliere la seriale come attiva non ribalta i ruoli della fusione."""
+        hub, router, events, _, _ = build("serial", auto_scale=False)
+        self.assertEqual(hub.reference(), "serial")
+        hub.on_serial(FakeReading(14.207))
+        hub.on_camera(camera_reading(142.07))  # punto decimale perso
+        # La lettura esatta della seriale non viene scartata dalla telecamera.
+        self.assertEqual(router.values, [14.207])
+        self.assertFalse(last(events)["used"])
+        self.assertEqual(last(events)["role"], "fast")
+        hub.on_serial(FakeReading(14.3))
+        self.assertEqual(router.values, [14.207, 14.3])
+
+    def test_a_disabled_serial_does_not_teach_the_decimal_correction(self) -> None:
+        hub, _, _, store, _ = build("camera")
+        hub.on_serial(FakeReading(14.207))
+        store.get().sources.serial.enabled = False
+        hub.apply_config()
+        for _ in range(3):
+            hub.on_camera(camera_reading(1.4207, decimals=4))
+        self.assertEqual(hub.snapshot()["scale"], 1.0)
+
 
 class FallbackTest(unittest.TestCase):
     def test_preferred_keeps_the_badge_while_fresh(self) -> None:
@@ -206,6 +236,17 @@ class FallbackTest(unittest.TestCase):
         hub.on_serial(FakeReading(5.0))
         self.assertEqual(router.values, [5.0])
         self.assertEqual(hub.effective(), "serial")
+
+    def test_disabling_the_primary_discards_its_freshness(self) -> None:
+        """Una lettura fresca di una sorgente appena spenta non vale piu'."""
+        hub, router, _, store, _ = build("camera")
+        hub.on_camera(camera_reading(12.5))
+        store.get().sources.camera.enabled = False
+        hub.apply_config()
+        self.assertEqual(hub.effective(), "camera")
+        hub.on_serial(FakeReading(12.4))
+        self.assertEqual(hub.effective(), "serial")
+        self.assertEqual(router.values, [12.5, 12.4])
 
     def test_fallback_and_fusion_off(self) -> None:
         hub, router, _, _, _ = build("camera", fallback=False, fuse=False)
@@ -253,6 +294,18 @@ class LevelRampTest(unittest.TestCase):
         hub.on_camera(camera_reading(2.0))
         self.assertAlmostEqual(last(events)["level"], 0.1, places=6)
 
+    def test_changing_limits_resets_the_ramp(self) -> None:
+        """Dopo un cambio di limiti il livello non riparte dalla scala vecchia."""
+        hub, _, events, store, _ = build("camera", serial=False)
+        hub.on_camera(camera_reading(10.0))  # 0.50 con limiti 0..20
+        self.assertAlmostEqual(last(events)["level"], 0.5, places=6)
+
+        store.get().limits.min = 0.0
+        store.get().limits.max = 10.0
+        hub.apply_config()
+        hub.on_camera(camera_reading(10.0))
+        self.assertAlmostEqual(last(events)["level"], 1.0, places=6)
+
 
 class AutoScaleTest(unittest.TestCase):
     def _learn(self, hub) -> None:
@@ -284,6 +337,18 @@ class AutoScaleTest(unittest.TestCase):
         hub, _, _, _, _ = build("camera", auto_scale=False)
         self._learn(hub)
         self.assertEqual(hub.snapshot()["scale"], 1.0)
+
+    def test_disabling_auto_scale_forgets_the_learned_correction(self) -> None:
+        hub, _, events, store, _ = build("camera")
+        self._learn(hub)
+        self.assertEqual(hub.snapshot()["scale"], 10.0)
+
+        store.get().sources.auto_scale = False
+        hub.apply_config()
+        self.assertEqual(hub.snapshot()["scale"], 1.0)
+        hub.on_serial(FakeReading(14.207))
+        hub.on_camera(camera_reading(1.4207, decimals=4))
+        self.assertFalse(last(events)["used"])
 
     def test_confirm_hook_uses_the_learned_scale(self) -> None:
         hub, _, _, _, camera = build("camera")
