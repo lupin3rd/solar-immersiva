@@ -170,6 +170,12 @@ class TestSources(unittest.TestCase):
         self.assertIsNone(hardware.exposure)
         self.assertIsNone(hardware.auto_exposure)
 
+    def test_empty_auto_exposure_means_untouched(self) -> None:
+        hardware = AppConfig.from_dict(
+            full_config(sources={"camera": {"hardware": {"auto_exposure": ""}}})
+        ).sources.camera.hardware
+        self.assertIsNone(hardware.auto_exposure)
+
     def test_camera_hardware_is_validated(self) -> None:
         cases = {
             "non un oggetto": "x",

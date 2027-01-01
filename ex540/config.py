@@ -283,14 +283,16 @@ class CameraHardware:
             return number
 
         auto = raw.get("auto_exposure")
+        if auto is None or (isinstance(auto, str) and not auto.strip()):
+            auto_exposure = None
+        else:
+            auto_exposure = _as_bool(auto, "sources.camera.hardware.auto_exposure")
         return cls(
             brightness=number("brightness"),
             contrast=number("contrast"),
             gain=number("gain"),
             exposure=number("exposure"),
-            auto_exposure=(
-                None if auto is None else _as_bool(auto, "sources.camera.hardware.auto_exposure")
-            ),
+            auto_exposure=auto_exposure,
         )
 
     def to_dict(self) -> dict:
@@ -537,7 +539,14 @@ class ConfigStore:
     def save(self) -> None:
         if self._path is None:
             return
-        payload = json.dumps(self._config.to_dict(), indent=2, ensure_ascii=False)
+        with self._lock:
+            self._write_locked(self._config)
+
+    def _write_locked(self, config: AppConfig) -> None:
+        """Scrive ``config`` su file. Chiamare col lock gia' acquisito."""
+        if self._path is None:
+            return
+        payload = json.dumps(config.to_dict(), indent=2, ensure_ascii=False)
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             # Scrittura atomica: un crash a meta' non lascia un file troncato.
@@ -567,9 +576,14 @@ class ConfigStore:
             return self._config.to_dict()
 
     def apply(self, raw: Any) -> AppConfig:
-        """Valida e applica una configurazione completa, poi la salva."""
+        """Valida e applica una configurazione completa, poi la salva.
+
+        Salvataggio e aggiornamento in memoria stanno sotto lo stesso lock:
+        due POST concorrenti non possono lasciare il file con una configurazione
+        diversa da quella in vigore.
+        """
         config = AppConfig.from_dict(raw)
         with self._lock:
             self._config = config
-        self.save()
+            self._write_locked(config)
         return config
